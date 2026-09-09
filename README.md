@@ -50,3 +50,4 @@ The example robot assets bundled in this repository are provided under their res
 ## Third-Party Software
 
 This project will download and install additional third-party open source software projects. Review the license terms of these open source projects before use.
+# CUROBO_EDGE_SKILLS
