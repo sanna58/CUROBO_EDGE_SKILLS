@@ -1,0 +1,27 @@
+# Created by Sanjay
+
+trait HusqvarnaBody:
+	kinematics.local_transform.position: {0.700000, 1.000000, 0.000000}
+	kinematics.local_transform.rotation: {0.000000, 0.000000, 0.707107, 0.707107}
+	geometry_Husqvarna_collision_001 is Physics3D.Geometries.Box:
+		local_transform.position: {0.000000, 0.000000, 0.002500}
+		local_transform.rotation: {0.000000, 0.000000, 0.000000, 1.000000}
+		size: {0.310000, 0.220000, 0.005000}
+	geometry_Husqvarna_collision_002 is Physics3D.Geometries.Box:
+		local_transform.position: {-0.157500, 0.000000, 0.09500}
+		local_transform.rotation: {0.000000, -0.043619, 0.000000, 0.999048}
+		size: {0.005000, 0.220000, 0.19000}
+	geometry_Husqvarna_collision_003 is Physics3D.Geometries.Box:
+		local_transform.position: {0.157500, 0.000000, 0.0950000}
+		local_transform.rotation: {0.000000, 0.043619, 0.000000, 0.999048}
+		size: {0.005000, 0.220000, 0.190000}
+	geometry_Husqvarna_collision_004 is Physics3D.Geometries.Box:
+		local_transform.position: {0.000000, -0.112500, 0.09500}
+		local_transform.rotation: {0.043619, 0.000000, 0.000000, 0.999048}
+		size: {0.3200000, 0.005000, 0.19000}
+	geometry_Husqvarna_collision_005 is Physics3D.Geometries.Box:
+		local_transform.position: {0.000000, 0.112500, 0.09500}
+		local_transform.rotation: {-0.043619, 0.000000, 0.000000, 0.999408}
+		size: {0.3200000, 0.005000, 0.19000}
+	inertia.mass: 1.0
+

@@ -1,0 +1,45 @@
+# Created by blender-openplx exporter
+import @"box_a.obj" as ExportedMeshes.box_a.Root
+
+const blue_box is Visuals.Materials.Material:
+	with Visuals.Materials.SurfaceFeatures.BaseColor
+	with Visuals.Materials.SurfaceFeatures.Roughness
+	with Visuals.Materials.SurfaceFeatures.Metallic
+	base_color_tint: { 0, 0.00202864, 0.419714, 1.0}
+	roughness: 0.5
+	metallic: 0
+
+trait box_aBody:
+	kinematics.local_transform.position: {0.700000, 1.000000, 0.000000}
+	kinematics.local_transform.rotation: {0.000000, 0.000000, 0.707107, 0.707107}
+	visual_box_a is ExportedMeshes.box_a.Root with Visuals.Materials.VisualMaterialOverrideTrait:
+		material_override: blue_box
+		local_transform.position: {0.000000, -0.000000, 0.000000}
+		local_transform.rotation: {0.000000, 0.000000, 0.000000, 1.000000}
+		scale: {1.000000, 1.000000, 1.000000}
+	geometry_box_a_collision_001 is Physics3D.Geometries.Box:
+		local_transform.position: {0.0, 0.003989, 0.012273}
+		local_transform.rotation: {0.707107, 0.000000, 0.000000, 0.707107}
+		size: {0.243028, 0.006969, 0.308666}
+	geometry_box_a_collision_002 is Physics3D.Geometries.Box:
+		local_transform.position: {0.12282, 0.00721, 0.109612}
+		local_transform.rotation: {0.482246, 0.517145, -0.517145, 0.482246}
+		size: {0.194743, 0.003918, 0.347246}
+	geometry_box_a_collision_003 is Physics3D.Geometries.Box:
+		local_transform.position: {-0.13108, 0.00721, 0.109612}
+		local_transform.rotation: {0.517144, 0.482244, -0.482244, 0.517144}
+		size: {0.194743, 0.003918, 0.347246}
+	geometry_box_a_collision_004 is Physics3D.Geometries.Box:
+		local_transform.position: {-0.005074, -0.158979, 0.111182}
+		local_transform.rotation: {0.034899, 0.000, 0.000000, 0.999391}
+		size: {0.269593, 0.00373, 0.190039}
+	geometry_box_a_collision_005 is Physics3D.Geometries.Box:
+		local_transform.position: {-0.005074, 0.169732, 0.111182}
+		local_transform.rotation: {-0.034899, 0.000, 0.000000, 0.999391}
+		size: {0.269593, 0.00373, 0.190039}
+	inertia.mass: 1.0
+
+box_a is Physics3D.System:
+	box_a is Physics3D.Bodies.RigidBody with box_aBody
+	collision_group is Simulation.CollisionGroup:
+		bodies: [box_a]

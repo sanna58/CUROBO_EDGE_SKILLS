@@ -1,0 +1,27 @@
+# Created by Sanjay
+
+trait LiU_blueBody:
+	kinematics.local_transform.position: {0.700000, 1.000000, 0.000000}
+	kinematics.local_transform.rotation: {0.000000, 0.000000, 0.707107, 0.707107}
+	geometry_LiU_blue_collision_001 is Physics3D.Geometries.Box:
+		local_transform.position: {0.000000, 0.000000, 0.002500}
+		local_transform.rotation: {0.000000, 0.000000, 0.000000, 1.000000}
+		size: {0.290000, 0.190000, 0.005000}
+	geometry_LiU_blue_collision_002 is Physics3D.Geometries.Box:
+		local_transform.position: {-0.147500, 0.000000, 0.082500}
+		local_transform.rotation: {0.000000, -0.026177, 0.000000, 0.999657}
+		size: {0.005000, 0.190000, 0.165000}
+	geometry_LiU_blue_collision_003 is Physics3D.Geometries.Box:
+		local_transform.position: {0.147500, 0.000000, 0.060000}
+		local_transform.rotation: {0.000000, 0.026177, 0.000000, 0.999657}
+		size: {0.005000, 0.190000, 0.120000}
+	geometry_LiU_blue_collision_004 is Physics3D.Geometries.Box:
+		local_transform.position: {0.000000, -0.097500, 0.082500}
+		local_transform.rotation: {0.026177, 0.000000, 0.000000, 0.999657}
+		size: {0.300000, 0.005000, 0.165000}
+	geometry_LiU_blue_collision_005 is Physics3D.Geometries.Box:
+		local_transform.position: {0.000000, 0.097500, 0.082500}
+		local_transform.rotation: {-0.026177, 0.000000, 0.000000, 0.999657}
+		size: {0.300000, 0.005000, 0.165000}
+	inertia.mass: 1.0
+

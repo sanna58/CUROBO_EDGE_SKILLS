@@ -1,0 +1,464 @@
+kinematics:
+  add_object_link: false
+  asset_root_path: /home/sanna58/curobo/ros2_ws/src/Universal_Robots_ROS2_Description
+  base_link: world
+  collision_link_names:
+  - shoulder_link
+  - upper_arm_link
+  - forearm_link
+  - wrist_1_link
+  - wrist_2_link
+  - wrist_3_link
+  - robotiq_hande_coupler
+  - robotiq_hande_link
+  - robotiq_hande_left_finger
+  - robotiq_hande_right_finger
+  collision_sphere_buffer: 0.0
+  collision_spheres:
+    forearm_link:
+    - center:
+      - -0.016671687364578247
+      - 0.005897101946175098
+      - 0.043610602617263794
+      radius: 0.07575008273124695
+    - center:
+      - -0.5694067478179932
+      - 0.0034985430538654327
+      - 0.0425378754734993
+      radius: 0.06962858885526657
+    - center:
+      - -0.5334948897361755
+      - -0.0035654136445373297
+      - 0.03113410249352455
+      radius: 0.056931111961603165
+    - center:
+      - -0.1941877007484436
+      - 0.0025496447924524546
+      - 0.03244207426905632
+      radius: 0.04808395355939865
+    - center:
+      - -0.15560518205165863
+      - -0.016852376982569695
+      - 0.040048934519290924
+      radius: 0.05439433827996254
+    - center:
+      - -0.07787652313709259
+      - 0.012443616054952145
+      - 0.0306757390499115
+      radius: 0.0683191567659378
+    - center:
+      - -0.36447232961654663
+      - -0.0054546850733459
+      - 0.05426545813679695
+      radius: 0.052216771990060806
+    - center:
+      - -0.4501855671405792
+      - -0.007590042427182198
+      - 0.05188905447721481
+      radius: 0.04740092158317566
+    - center:
+      - -0.4196034371852875
+      - 0.01194484531879425
+      - 0.034952569752931595
+      radius: 0.04706437885761261
+    - center:
+      - -0.40073367953300476
+      - -0.018290601670742035
+      - 0.05167536437511444
+      radius: 0.040902841836214066
+    - center:
+      - -0.23229311406612396
+      - -0.011504012160003185
+      - 0.05897489935159683
+      radius: 0.04391840472817421
+    - center:
+      - -0.28994137048721313
+      - 0.00715980539098382
+      - 0.034344177693128586
+      radius: 0.060658808797597885
+    robotiq_hande_coupler:
+    - center:
+      - -0.014518611133098602
+      - -0.012809108942747116
+      - 0.0056163291446864605
+      radius: 0.021722732111811638
+    - center:
+      - -0.006790500599890947
+      - 0.024609744548797607
+      - 0.0047235204838216305
+      radius: 0.014114907942712307
+    - center:
+      - 0.018410520628094673
+      - 0.014178169891238213
+      - 0.004526456817984581
+      radius: 0.01878577657043934
+    - center:
+      - 0.027546975761651993
+      - -0.014789736829698086
+      - 0.005820182617753744
+      radius: 0.015546334907412529
+    - center:
+      - -0.029733644798398018
+      - 0.011023253202438354
+      - 0.005655513610690832
+      radius: 0.013365327380597591
+    - center:
+      - 0.006793858017772436
+      - -0.03154510632157326
+      - 0.0047699883580207825
+      radius: 0.01229835208505392
+    robotiq_hande_left_finger:
+    - center:
+      - 0.006010130047798157
+      - -0.0022898840252310038
+      - 0.045
+      radius: 0.0020000000949949026
+    - center:
+      - -0.03215193375945091
+      - -0.008883357979357243
+      - -0.012475577183067799
+      radius: 0.0020000000949949026
+    robotiq_hande_link:
+    - center:
+      - -0.0015596384182572365
+      - -0.0018469998612999916
+      - 0.028003519400954247
+      radius: 0.043528951704502106
+    - center:
+      - -0.02069295570254326
+      - -0.016839180141687393
+      - 0.08427244424819946
+      radius: 0.020854171365499496
+    - center:
+      - 0.01781078614294529
+      - 0.013932284899055958
+      - 0.08643925935029984
+      radius: 0.02041083388030529
+    - center:
+      - 0.02201063744723797
+      - -0.01704540103673935
+      - 0.082541324198246
+      radius: 0.02215263806283474
+    - center:
+      - -0.020671984180808067
+      - 0.015408559702336788
+      - 0.07866491377353668
+      radius: 0.022564180195331573
+    robotiq_hande_right_finger:
+    - center:
+      - -0.006010130047798157
+      - 0.0021304148249328136
+      - 0.045
+      radius: 0.0020000000949949026
+    - center:
+      - 0.03347182273864746
+      - 0.007370476610958576
+      - -0.004651864990592003
+      radius: 0.0020000000949949026
+    shoulder_link:
+    - center:
+      - 0.000
+      - 0.000
+      - 0.000
+      radius: 0.10
+    upper_arm_link:
+    - center:
+      - -0.04074760898947716
+      - 0.0073517682030797005
+      - 0.1899157017469406
+      radius: 0.09432458132505417
+    - center:
+      - 0.0005183422472327948
+      - -0.0015510661760345101
+      - 0.16949009895324707
+      radius: 0.10481832921504974
+    - center:
+      - -0.5827874541282654
+      - -0.0005633510882034898
+      - 0.1792273074388504
+      radius: 0.07320606708526611
+    - center:
+      - -0.16479258239269257
+      - -0.015918614342808723
+      - 0.18401746451854706
+      radius: 0.06108366698026657
+    - center:
+      - -0.1980164498090744
+      - 0.00856578815728426
+      - 0.1721322238445282
+      radius: 0.07036063075065613
+    - center:
+      - -0.4627539813518524
+      - 0.003371390514075756
+      - 0.183500275015831
+      radius: 0.06571600586175919
+    - center:
+      - -0.26819533109664917
+      - 0.00911911390721798
+      - 0.17153656482696533
+      radius: 0.0632980614900589
+    - center:
+      - -0.6056861877441406
+      - -0.00042921819840557873
+      - 0.17430639266967773
+      radius: 0.07994651049375534
+    - center:
+      - -0.4594230353832245
+      - -0.0028626658022403717
+      - 0.17355947196483612
+      radius: 0.06799037009477615
+    - center:
+      - -0.3402998447418213
+      - -0.002470123115926981
+      - 0.1675083190202713
+      radius: 0.06578443199396133
+    - center:
+      - -0.3799285590648651
+      - -0.01506391167640686
+      - 0.17005768418312073
+      radius: 0.058290787041187286
+    wrist_1_link:
+    - center:
+      - -0.0026789256371557713
+      - -0.0006427154876291752
+      - -0.004967799410223961
+      radius: 0.07042863219976425
+    - center:
+      - 0.0016159347724169493
+      - -0.007768034469336271
+      - -0.008024075999855995
+      radius: 0.06977096945047379
+    - center:
+      - -0.004031853750348091
+      - -0.008377736434340477
+      - -0.005159568507224321
+      radius: 0.06503777951002121
+    wrist_2_link:
+    - center:
+      - -0.008768677711486816
+      - 0.017297828570008278
+      - 0.0008905368158593774
+      radius: 0.06569937616586685
+    - center:
+      - 0.0010610065655782819
+      - -0.014596535824239254
+      - 0.0053666140884160995
+      radius: 0.06627567112445831
+    - center:
+      - 0.02307024970650673
+      - -0.007813005708158016
+      - -0.013733756728470325
+      radius: 0.0479448102414608
+    wrist_3_link:
+    - center:
+      - 0.014818547293543816
+      - 0.03306501358747482
+      - -0.018752261996269226
+      radius: 0.028872668743133545
+    - center:
+      - 0.03323737904429436
+      - -0.017546186223626137
+      - -0.02958550490438938
+      radius: 0.030138134956359863
+    - center:
+      - -0.020273391157388687
+      - -0.014447096735239029
+      - -0.018810315057635307
+      radius: 0.046547140926122665
+    - center:
+      - 0.03948802873492241
+      - 0.022095046937465668
+      - -0.045865532010793686
+      radius: 0.0025472950655966997
+    - center:
+      - -0.021676871925592422
+      - 0.03662608191370964
+      - -0.04543421417474747
+      radius: 0.005662805866450071
+    - center:
+      - -0.008736769668757915
+      - 0.04279934987425804
+      - -0.0440940335392952
+      radius: 0.0024436491075903177
+  cspace:
+    acceleration_scale:
+    - 1.0
+    - 1.0
+    - 1.0
+    - 1.0
+    - 1.0
+    - 1.0
+    cspace_distance_weight:
+    - 1.0
+    - 1.0
+    - 1.0
+    - 1.0
+    - 1.0
+    - 1.0
+    default_joint_position:
+    - 0.0
+    - -1.5708
+    - 0.0
+    - -1.5708
+    - 0.0
+    - 0.00
+    jerk_scale:
+    - 1.0
+    - 1.0
+    - 1.0
+    - 1.0
+    - 1.0
+    - 1.0
+    joint_names:
+    - shoulder_pan_joint
+    - shoulder_lift_joint
+    - elbow_joint
+    - wrist_1_joint
+    - wrist_2_joint
+    - wrist_3_joint
+    max_acceleration:
+    - 10.0
+    - 10.0
+    - 10.0
+    - 10.0
+    - 10.0
+    - 10.0
+    max_jerk:
+    - 500.0
+    - 500.0
+    - 500.0
+    - 500.0
+    - 500.0
+    - 500.0
+    null_space_maximum_distance:
+    - 1.0
+    - 1.0
+    - 1.0
+    - 1.0
+    - 1.0
+    - 1.0
+    null_space_weight:
+    - 1.0
+    - 1.0
+    - 1.0
+    - 1.0
+    - 1.0
+    - 1.0
+    position_limit_clip: 0.0
+    velocity_scale:
+    - 1.0
+    - 1.0
+    - 1.0
+    - 1.0
+    - 1.0
+    - 1.0
+  debug: null
+  external_asset_path: null
+  external_robot_configs_path: null
+  extra_collision_spheres:
+    robotiq_hande_link: 50
+  extra_links: {}
+  format_version: 2.0
+  grasp_contact_link_names: null
+  load_meshes: false
+  load_tool_frames_with_mesh: false
+  lock_joints:
+    robotiq_hande_left_finger_joint: 0.025
+  mesh_link_names:
+  - base_link_inertia
+  - shoulder_link
+  - upper_arm_link
+  - forearm_link
+  - wrist_1_link
+  - wrist_2_link
+  - wrist_3_link
+  - robotiq_hande_coupler
+  - robotiq_hande_link
+  - robotiq_hande_left_finger
+  - robotiq_hande_right_finger
+  self_collision_buffer:
+    base_link_inertia: 0.0
+    forearm_link: 0.0
+    robotiq_hande_coupler: 0.0
+    robotiq_hande_left_finger: 0.0
+    robotiq_hande_link: 0.0
+    robotiq_hande_right_finger: 0.0
+    shoulder_link: 0.0
+    upper_arm_link: 0.0
+    wrist_1_link: 0.0
+    wrist_2_link: 0.0
+    wrist_3_link: 0.0
+  self_collision_ignore:
+    base:
+    - base_link
+    base_link:
+    - world
+    - base_link_inertia
+    - base
+    base_link_inertia:
+    - base_link
+    - shoulder_link
+    flange:
+    - wrist_3_link
+    - tool0
+    forearm_link:
+    - upper_arm_link
+    - wrist_1_link
+    ft_frame:
+    - wrist_3_link
+    robotiq_hande_coupler:
+    - tool0
+    - robotiq_hande_link
+    - robotiq_hande_left_finger
+    - robotiq_hande_right_finger
+    robotiq_hande_end:
+    - robotiq_hande_link
+    robotiq_hande_left_finger:
+    - robotiq_hande_link
+    - robotiq_hande_right_finger
+    robotiq_hande_link:
+    - robotiq_hande_coupler
+    - robotiq_hande_left_finger
+    - robotiq_hande_right_finger
+    - robotiq_hande_end
+    robotiq_hande_right_finger:
+    - robotiq_hande_link
+    shoulder_link:
+    - base_link_inertia
+    - upper_arm_link
+    tool0:
+    - flange
+    - robotiq_hande_coupler
+    upper_arm_link:
+    - shoulder_link
+    - forearm_link
+    world:
+    - base_link
+    wrist_1_link:
+    - forearm_link
+    - wrist_2_link
+    - wrist_3_link
+    - robotiq_hande_coupler
+    - robotiq_hande_link
+    - robotiq_hande_left_finger
+    - robotiq_hande_right_finger
+    wrist_2_link:
+    - wrist_1_link
+    - wrist_3_link
+    - robotiq_hande_coupler
+    - robotiq_hande_link
+    - robotiq_hande_left_finger
+    - robotiq_hande_right_finger
+    wrist_3_link:
+    - wrist_2_link
+    - ft_frame
+    - flange
+    - robotiq_hande_coupler
+    - robotiq_hande_link
+    - robotiq_hande_left_finger
+    - robotiq_hande_right_finger
+  tool_frames:
+  - robotiq_hande_end
+  urdf_path: /home/sanna58/curobo/ros2_ws/src/Universal_Robots_ROS2_Description/urdf/ur10e_custom_with_hande.urdf
+  use_external_assets: false
+  use_global_cumul: true

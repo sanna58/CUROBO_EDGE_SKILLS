@@ -1,0 +1,47 @@
+# Created by blender-openplx exporter
+import @"part_b.obj" as ExportedMeshes.part_b.Root
+
+const TemporaryMaterial is Visuals.Materials.Material:
+	with Visuals.Materials.SurfaceFeatures.BaseColor
+	with Visuals.Materials.SurfaceFeatures.Roughness
+	with Visuals.Materials.SurfaceFeatures.Metallic
+	base_color_tint: { 1, 0, 0.531968, 1.0}
+	roughness: 1
+	metallic: 0
+
+trait part_bBody:
+	kinematics.local_transform.position: {-0.200000, 0.200000, 0.000000}
+	kinematics.local_transform.rotation: {0.000000, 0.000000, 0.000000, 1.000000}
+	visual_part_b is ExportedMeshes.part_b.Root with Visuals.Materials.VisualMaterialOverrideTrait:
+		material_override: TemporaryMaterial
+		local_transform.position: {0.000000, 0.000000, 0.000000}
+		local_transform.rotation: {0.000000, 0.000000, 0.000000, 1.000000}
+		scale: {1.000000, 1.000000, 1.000000}
+	geometry_part_b_collision_001 is Physics3D.Geometries.Box:
+		local_transform.position: {-0.015464, 0.002772, 0.010531}
+		local_transform.rotation: {0.000000, 0.000000, 0.000000, 1.000000}
+		size: {0.020009, 0.095080, 0.022286}
+	geometry_part_b_collision_002 is Physics3D.Geometries.Box:
+		local_transform.position: {-0.015464, -0.022267, -0.006516}
+		local_transform.rotation: {0.000000, 0.000000, 0.000000, 1.000000}
+		size: {0.020009, 0.048963, 0.011824}
+	geometry_part_b_collision_003 is Physics3D.Geometries.Box:
+		local_transform.position: {0.042326, 0.038065, -0.013263}
+		local_transform.rotation: {0.000000, 0.000000, 0.000000, 1.000000}
+		size: {0.020009, 0.025048, 0.021373}
+	geometry_part_b_collision_004 is Physics3D.Geometries.ExternalTriMeshGeometry:
+		path: @"part_b_collision_004.obj"
+		local_transform.position: {0.013479, 0.011921, 0.003992}
+		local_transform.rotation: {0.000000, 0.000000, 0.000000, 1.000000}
+		scale: {1.000000, 1.000000, 1.000000}
+	geometry_part_b_collision_005 is Physics3D.Geometries.ExternalTriMeshGeometry:
+		path: @"part_b_collision_005.obj"
+		local_transform.position: {0.013479, 0.011921, -0.011448}
+		local_transform.rotation: {0.000000, 0.000000, 0.000000, 1.000000}
+		scale: {1.000000, 1.000000, 1.000000}
+	inertia.mass: 0.20000000298023224
+
+part_b is Physics3D.System:
+	part_b is Physics3D.Bodies.RigidBody with part_bBody
+	collision_group is Simulation.CollisionGroup:
+		bodies: [part_b]

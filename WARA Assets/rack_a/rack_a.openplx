@@ -1,0 +1,52 @@
+# Created by blender-openplx exporter
+import @"rack_a.obj" as ExportedMeshes.rack_a.Root
+
+const shared_rack_a_0bab58_export is Visuals.Materials.Material:
+	with Visuals.Materials.SurfaceFeatures.BaseColor
+	with Visuals.Materials.SurfaceFeatures.Roughness
+	with Visuals.Materials.SurfaceFeatures.Metallic
+	base_color_tint: { 0.8, 0.8, 0.8, 1.0}
+	roughness: 0.5
+	metallic: 0
+
+trait rack_aBody:
+	kinematics.local_transform.position: {1.302210, -0.035129, 0.103914}
+	kinematics.local_transform.rotation: {0.000000, 0.000000, 0.000000, 1.000000}
+	visual_rack_a is ExportedMeshes.rack_a.Root with Visuals.Materials.VisualMaterialOverrideTrait:
+		material_override: shared_rack_a_0bab58_export
+		local_transform.position: {0.000000, 0.000000, 0.000000}
+		local_transform.rotation: {0.000000, 0.000000, 0.000000, 1.000000}
+		scale: {1.000000, 1.000000, 1.000000}
+	geometry_rack_a_collision_001 is Physics3D.Geometries.Box:
+		local_transform.position: {0.000000, 0.000000, 0.616107}
+		local_transform.rotation: {0.000000, 0.000000, 0.000000, 1.000000}
+		size: {0.418966, 0.976904, 0.020000}
+	geometry_rack_a_collision_002 is Physics3D.Geometries.Box:
+		local_transform.position: {0.000000, 0.000000, 0.063779}
+		local_transform.rotation: {0.000000, 0.000000, 0.000000, 1.000000}
+		size: {0.418966, 0.976904, 0.020000}
+	geometry_rack_a_collision_003 is Physics3D.Geometries.Box:
+		local_transform.position: {-0.143351, 0.000000, 0.881453}
+		local_transform.rotation: {1.000000, -0.000000, -0.000000, 0.000000}
+		size: {0.132381, 0.976904, 0.020000}
+	geometry_rack_a_collision_004 is Physics3D.Geometries.Box:
+		local_transform.position: {0.000000, 0.000000, 1.330434}
+		local_transform.rotation: {0.000000, 0.000000, 0.000000, 1.000000}
+		size: {0.418966, 0.976904, 0.020000}
+	geometry_rack_a_collision_005 is Physics3D.Geometries.Box:
+		local_transform.position: {0.000000, -0.501199, 0.751625}
+		local_transform.rotation: {0.707107, 0.000000, 0.000000, 0.707107}
+		size: {0.418966, 1.500000, 0.020000}
+	geometry_rack_a_collision_006 is Physics3D.Geometries.Box:
+		local_transform.position: {0.000000, 0.499925, 0.751625}
+		local_transform.rotation: {0.707107, 0.000000, 0.000000, 0.707107}
+		size: {0.418966, 1.500000, 0.020000}
+	geometry_rack_a_collision_007 is Physics3D.Geometries.Box:
+		local_transform.position: {0.143900, 0.000000, 0.881453}
+		local_transform.rotation: {1.000000, -0.000000, -0.000000, 0.000000}
+		size: {0.132381, 0.976904, 0.020000}
+
+rack_a is Physics3D.System:
+	rack_a is Physics3D.Bodies.RigidBody with rack_aBody
+	collision_group is Simulation.CollisionGroup:
+		bodies: [rack_a]

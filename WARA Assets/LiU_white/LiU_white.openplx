@@ -1,0 +1,27 @@
+# Created by Sanjay
+
+trait LiU_whiteBody:
+	kinematics.local_transform.position: {0.700000, 1.000000, 0.000000}
+	kinematics.local_transform.rotation: {0.000000, 0.000000, 0.707107, 0.707107}
+	geometry_LiU_white_collision_001 is Physics3D.Geometries.Box:
+		local_transform.position: {0.000000, 0.000000, 0.002500}
+		local_transform.rotation: {0.000000, 0.000000, 0.000000, 1.000000}
+		size: {0.210000, 0.150000, 0.005000}
+	geometry_LiU_white_collision_002 is Physics3D.Geometries.Box:
+		local_transform.position: {-0.107500, 0.000000, 0.072500}
+		local_transform.rotation: {0.000000, -0.034900, 0.000000, 0.999391}
+		size: {0.005000, 0.150000, 0.145000}
+	geometry_LiU_white_collision_003 is Physics3D.Geometries.Box:
+		local_transform.position: {0.107500, 0.000000, 0.045000}
+		local_transform.rotation: {0.000000, 0.034900, 0.000000, 0.999391}
+		size: {0.005000, 0.150000, 0.090000}
+	geometry_LiU_white_collision_004 is Physics3D.Geometries.Box:
+		local_transform.position: {0.000000, -0.077500, 0.072500}
+		local_transform.rotation: {0.034900, 0.000000, 0.000000, 0.999391}
+		size: {0.220000, 0.005000, 0.145000}
+	geometry_LiU_white_collision_005 is Physics3D.Geometries.Box:
+		local_transform.position: {0.000000, 0.077500, 0.072500}
+		local_transform.rotation: {-0.034900, 0.000000, 0.000000, 0.999391}
+		size: {0.220000, 0.005000, 0.145000}
+	inertia.mass: 1.0
+

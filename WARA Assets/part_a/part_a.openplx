@@ -1,0 +1,29 @@
+# Created by blender-openplx exporter
+import @"part_a.obj" as ExportedMeshes.part_a.Root
+
+const outside is Visuals.Materials.Material:
+	with Visuals.Materials.SurfaceFeatures.BaseColor
+	with Visuals.Materials.SurfaceFeatures.Roughness
+	with Visuals.Materials.SurfaceFeatures.Metallic
+	base_color_tint: { 0.0866913, 0.016939, 0.000268664, 1.0}
+	roughness: 0.5
+	metallic: 0.5
+
+trait part_aBody:
+	kinematics.local_transform.position: {0.000000, 0.200000, 0.000000}
+	kinematics.local_transform.rotation: {0.000000, 0.000000, 0.000000, 1.000000}
+	visual_part_a is ExportedMeshes.part_a.Root with Visuals.Materials.VisualMaterialOverrideTrait:
+		material_override: outside
+		local_transform.position: {0.000000, 0.000000, 0.000000}
+		local_transform.rotation: {0.000000, 0.000000, 0.000000, 1.000000}
+		scale: {1.000000, 1.000000, 1.000000}
+	geometry_part_a_collision is Physics3D.Geometries.Cylinder:
+		local_transform.position: {0.016852, 0.000000, 0.000000}
+		local_transform.rotation: {0.000000, 0.000000, -0.707107, 0.707107}
+		radius: 0.011750
+		height: 0.033800
+
+part_a is Physics3D.System:
+	part_a is Physics3D.Bodies.RigidBody with part_aBody
+	collision_group is Simulation.CollisionGroup:
+		bodies: [part_a]

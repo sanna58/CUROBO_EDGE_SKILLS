@@ -1,0 +1,162 @@
+"""vision_client.py - talks to the bin-picking vision service over ZMQ and returns the best grasp pose."""
+import threading
+from typing import Optional
+
+import numpy as np
+import zmq
+from scipy.spatial.transform import Rotation as R
+
+VISION_ADDR = "tcp://localhost:5556"
+DETECT_TIMEOUT_MS = 3000000 # change this to a safe limit
+POSE_KEY = "best_grasp_xyzrxryrz"   # change this if the service renames the key once it returns the base frame
+
+BIN_SERVICE = "pull_bin"                 # service name sent to the vision service
+BIN_POSE_KEY = "bin_center_xyzrxryrz"              # TODO: set to the key the service uses in its reply
+
+LATCH_SERVICE = "pull_bin"            # TODO: service name the vision service expects
+LATCH_POSE_KEY = "latch_xyzrxryrz"                # TODO: key in the reply; 3 values [x,y,z] or 6 values [x,y,z,rx,ry,rz]
+class VisionClient:
+    """REQ/REP client. A REQ socket is unusable after a timeout, so it is recreated."""
+
+    def __init__(self, addr=VISION_ADDR, timeout_ms=DETECT_TIMEOUT_MS):
+        self.addr, self.timeout_ms = addr, timeout_ms
+        self.ctx = zmq.Context.instance()
+        self.sock = None
+        self.lock = threading.Lock()
+        self.warmed = False
+        self.warm_lock = threading.Lock()
+
+    def _connect(self):
+        if self.sock is not None:
+            self.sock.close(linger=0)
+        self.sock = self.ctx.socket(zmq.REQ)
+        self.sock.setsockopt(zmq.RCVTIMEO, self.timeout_ms)
+        self.sock.setsockopt(zmq.SNDTIMEO, 5000)
+        self.sock.connect(self.addr)
+
+    def request(self, service: str, **params) -> dict:
+        with self.lock:
+            if self.sock is None:
+                self._connect()
+            try:
+                self.sock.send_json({"service": service, **params})
+                # self.sock.send_json({"service": service})
+                return self.sock.recv_json()
+            except zmq.Again:
+                self._connect()
+                raise TimeoutError(f"vision service '{service}' did not answer in {self.timeout_ms} ms")
+
+    def warm_up(self):
+        with self.warm_lock:
+            if not self.warmed:
+                print("[vision] warming up...")
+                print(f"[vision] warm-up reply: {self.request('warm-up')}")
+                self.warmed = True
+
+
+_client = VisionClient()
+
+
+def warm_up():
+    _client.warm_up()
+
+def detect_best_grasp(T_base_tcp: Optional[np.ndarray] = None) -> Optional[dict]:
+    """Trigger bin-picking. The service returns the grasp relative to the TCP.
+    If T_base_tcp (4x4, tool pose in the robot base frame at capture time) is given,
+    the result is converted to the base frame. Returns {"x","y","z","qw","qx","qy","qz"} or None."""
+    _client.warm_up()
+    reply = _client.request("bin-picking")
+    if reply.get("status") != "ok":
+        print(f"[detect] service error: {reply}")
+        return None
+    pose = reply.get(POSE_KEY)
+    if pose is None or reply.get("num_grasps", 0) == 0:
+        print("[detect] no grasp found")
+        return None
+
+    p = np.array(pose, dtype=float).reshape(-1)
+    if p.shape != (6,):
+        raise ValueError(f"expected [x, y, z, rx, ry, rz], got {p.shape[0]} values")
+
+    T = np.eye(4)                                   # grasp relative to the TCP
+    T[:3, :3] = R.from_rotvec(p[3:6]).as_matrix()
+    T[:3, 3] = p[:3]
+
+    if T_base_tcp is not None:
+        T = np.asarray(T_base_tcp, dtype=float) @ T  # grasp in the base frame
+    else:
+        print("[detect] WARNING: no T_base_tcp given, pose is still TCP-relative")
+
+    qx, qy, qz, qw = R.from_matrix(T[:3, :3]).as_quat()
+    print(f"[detect] score {reply.get('best_grasp_score')}, "
+          f"object index {reply.get('selected_object_index')}, "
+          f"total {reply.get('timing_ms', {}).get('total')} ms")
+    return {"x": float(T[0, 3]), "y": float(T[1, 3]), "z": float(T[2, 3]),
+            "qw": float(qw), "qx": float(qx), "qy": float(qy), "qz": float(qz)}
+
+def _pose6_to_dict(p, T_base_tcp: Optional[np.ndarray]) -> dict:
+    """[x, y, z, rx, ry, rz] (rotation vector, TCP-relative) -> {"x","y","z","qw","qx","qy","qz"}.
+    If T_base_tcp is given, the pose is converted to the robot base frame."""
+    p = np.array(p, dtype=float).reshape(-1)
+    if p.shape != (6,):
+        raise ValueError(f"expected [x, y, z, rx, ry, rz], got {p.shape[0]} values")
+
+    T = np.eye(4)
+    T[:3, :3] = R.from_rotvec(p[3:6]).as_matrix()
+    T[:3, 3] = p[:3]
+
+    if T_base_tcp is not None:
+        T = np.asarray(T_base_tcp, dtype=float) @ T
+    else:
+        print("[detect] WARNING: no T_base_tcp given, pose is still TCP-relative")
+
+    qx, qy, qz, qw = R.from_matrix(T[:3, :3]).as_quat()
+    return {"x": float(T[0, 3]), "y": float(T[1, 3]), "z": float(T[2, 3]),
+            "qw": float(qw), "qx": float(qx), "qy": float(qy), "qz": float(qz)}
+
+
+def detect_bins(T_base_tcp: Optional[np.ndarray] = None, bin_name: Optional[str] = None) -> Optional[dict]:
+    """Trigger the 'pulling bin' service and return the bin pose.
+    Same conventions as detect_best_grasp: TCP-relative from the service,
+    converted to the base frame when T_base_tcp (4x4) is given.
+    Returns {"x","y","z","qw","qx","qy","qz"} or None."""
+    # _client.warm_up()
+    reply = _client.request(BIN_SERVICE, **({"part": bin_name} if bin_name else {}))
+    if reply.get("status") != "ok":
+        print(f"[detect_bins] service error: {reply}")
+        return None
+    pose = reply.get(BIN_POSE_KEY)
+    if pose is None:
+        print(f"[detect_bins] no '{BIN_POSE_KEY}' in reply. Keys: {list(reply.keys())}")
+        return None
+
+    result = _pose6_to_dict(pose, T_base_tcp)
+    print(f"[detect_bins] total {reply.get('timing_ms', {}).get('total')} ms")
+    return result
+
+def detect_latch_point(T_base_tcp: Optional[np.ndarray] = None, require_orientation: bool = True,  bin_name: Optional[str] = None) -> Optional[dict]:
+    """Ask the vision service for the bin's latching point (no warm-up needed).
+    The service reports it relative to the TCP; if T_base_tcp (4x4) is given it is
+    converted to the robot base frame. Returns {"x","y","z"} (a 6-value reply also
+    gives "qw","qx","qy","qz"), or None."""
+    reply = _client.request(LATCH_SERVICE, **({"part": bin_name} if bin_name else {}))
+    if reply.get("status") != "ok":
+        print(f"[latch] service error: {reply}")
+        return None
+    p = reply.get(LATCH_POSE_KEY)
+    if p is None:
+        print(f"[latch] no '{LATCH_POSE_KEY}' in reply. Keys: {list(reply.keys())}")
+        return None
+
+    p = np.array(p, dtype=float).reshape(-1)
+    if p.shape == (3,):
+        if require_orientation:
+            print("[latch] reply has only a position, but an orientation is required")
+            return None
+        ...  # unchanged position-only handling
+    if p.shape == (6,):
+        return _pose6_to_dict(p, T_base_tcp)    # x, y, z, qw, qx, qy, qz in the base frame
+    raise ValueError(f"expected 3 or 6 values for the latching point, got {p.shape[0]}")
+
+if __name__ == "__main__":
+    print(detect_best_grasp())

@@ -1,0 +1,34 @@
+# Created by Sanjay
+
+trait Liu_frameBody:
+	kinematics.local_transform.position: {0.700000, 1.000000, 0.000000}
+	kinematics.local_transform.rotation: {0.000000, 0.000000, 0.707107, 0.707107}
+    	geometry_Liu_frame_collision_001 is Physics3D.Geometries.Box:
+        	local_transform.position: {0.000000, 0.000000, 1.600000}
+        	local_transform.rotation: {0.000000, 0.000000, 0.000000, 1.000000}
+        	size: {1.000000, 1.100000, 0.0250000}
+    	geometry_Liu_frame_collision_002 is Physics3D.Geometries.Box:
+        	local_transform.position: {0.000000, 0.000000, 0.900000}
+	        local_transform.rotation: {0.000000, 0.000000, 0.000000, 1.000000}
+        	size: {1.000000, 1.100000, 0.0250000}
+    	geometry_Liu_frame_collision_003 is Physics3D.Geometries.Box:
+        	local_transform.position: {0.000000, 0.000000, 0.600000}
+        	local_transform.rotation: {0.000000, 0.000000, 0.000000, 1.000000}
+        	size: {1.000000, 2.000000, 0.0250000}
+    	geometry_Liu_frame_collision_004 is Physics3D.Geometries.Box:
+        	local_transform.position: {0.4723, 0.521588, 0.821137}
+        	local_transform.rotation: {0.000000, 0.000000, 0.000000, 1.000000}
+        	size: {0.0500000, 0.0500000, 2.000000}
+    	geometry_Liu_frame_collision_005 is Physics3D.Geometries.Box:
+        	local_transform.position: {-0.4723, 0.521588, 0.821137}
+        	local_transform.rotation: {0.000000, 0.000000, 0.000000, 1.000000}
+        	size: {0.0500000, 0.0500000, 2.000000}
+    	geometry_Liu_frame_collision_006 is Physics3D.Geometries.Box:
+        	local_transform.position: {-0.472857, -0.520368, 0.821137}
+        	local_transform.rotation: {0.000000, 0.000000, 0.000000, 1.000000}
+        	size: {0.0500000, 0.0500000, 2.000000}
+    	geometry_Liu_frame_collision_007 is Physics3D.Geometries.Box:
+        	local_transform.position: {0.469723, -0.520368, 0.821137}
+        	local_transform.rotation: {0.000000, 0.000000, 0.000000, 1.000000}
+        	size: {0.0500000, 0.0500000, 2.000000}
+	inertia.mass: 1.0
