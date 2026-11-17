@@ -272,12 +272,42 @@ VISION_ROWS = [
 ]
 
 # ============================================================================
+# TABLE 3: Home_positions  (Home positions for different boxes)
+# ============================================================================
+HOME_POSITIONS_TABLE = "home_positions"
+
+HOME_POSITIONS_SCHEMA = {
+    "name": "text NOT NULL",             # part name
+    "J1": "double precision NOT NULL",   # shoulder_pan_joint
+    "J2": "double precision NOT NULL",   # shoulder_lift_joint
+    "J3": "double precision NOT NULL",   # elbow_joint
+    "J4": "double precision NOT NULL",   # wrist_1_joint
+    "J5": "double precision NOT NULL",   # wrist_2_joint
+    "J6": "double precision NOT NULL",   # wrist_3_joint
+    "J7": "double precision NOT NULL DEFAULT 0.025",   # gripper opening, as in HOME_JOINTS_UR
+    "updated_at": "timestamptz NOT NULL DEFAULT now()",
+}
+
+HOME_POSITIONS_ROW_DEFAULTS = {
+    "J7": 0.025,
+}
+
+HOME_POSITIONS_ROWS = [
+    {"name": "part_a", "J1": -136.79, "J2": -103.45, "J3": -70.87, "J4": -95.72, "J5": -269.60, "J6": 192.99, "J7": 0.0250},
+    {"name": "part_b", "J1": -136.79, "J2": -103.45, "J3": -70.87, "J4": -95.72, "J5": -269.60, "J6": 192.99, "J7": 0.0250},
+    {"name": "table_top", "J1": -136.79, "J2": -103.45, "J3": -70.87, "J4": -95.72, "J5": -269.60, "J6": 192.99, "J7": 0.0250},
+    {"name": "part_a_bin_pull", "J1": -95.59, "J2": -106.16, "J3": -153.86, "J4": 52.25, "J5": -239.55, "J6": 161.09, "J7": 0.0250},
+    {"name": "part_b_bin_pull", "J1": -95.59, "J2": -106.16, "J3": -153.86, "J4": 52.25, "J5": -239.55, "J6": 161.09, "J7": 0.0250},
+]
+# ============================================================================
 # Registry
 # ============================================================================
 ASSETS_SPEC = TableSpec("assets", ASSETS_TABLE, "name", ASSETS_SCHEMA, ASSETS_ROWS, ASSETS_ROW_DEFAULTS)
 VISION_SPEC = TableSpec("vision", VISION_TABLE, "object_id", VISION_SCHEMA, VISION_ROWS, VISION_ROW_DEFAULTS,
                         runtime_cols=POSE_COLS + ["point_cloud"])
-SPECS = {s.key: s for s in (ASSETS_SPEC, VISION_SPEC)}
+HOME_POSITIONS_SPEC = TableSpec("home_positions", HOME_POSITIONS_TABLE, "name",
+                                HOME_POSITIONS_SCHEMA, HOME_POSITIONS_ROWS, HOME_POSITIONS_ROW_DEFAULTS)
+SPECS = {s.key: s for s in (ASSETS_SPEC, VISION_SPEC, HOME_POSITIONS_SPEC)}
 
 # Backwards-compatible names used by older code
 TABLE, PRIMARY_KEY, SCHEMA = ASSETS_TABLE, "name", ASSETS_SCHEMA
@@ -434,10 +464,11 @@ class TableManager:
     # ------------------------------------------------------------ read
     @staticmethod
     def _shape(row: dict) -> dict:
-        """Add convenient 'pos' / 'quat' / 'pose' (xyz + wxyz) lists to a DB row."""
-        row["pos"] = [row["x"], row["y"], row["z"]]
-        row["quat"] = [row["qw"], row["qx"], row["qy"], row["qz"]]
-        row["pose"] = row["pos"] + row["quat"]  # [x,y,z,qw,qx,qy,qz] as cuRobo Cuboid expects
+        """Add convenient 'pos' / 'quat' / 'pose' lists if the row has a pose."""
+        if all(k in row for k in POSE_COLS):
+            row["pos"] = [row["x"], row["y"], row["z"]]
+            row["quat"] = [row["qw"], row["qx"], row["qy"], row["qz"]]
+            row["pose"] = row["pos"] + row["quat"]
         return row
 
     def get_row(self, key) -> Optional[dict]:
@@ -504,7 +535,22 @@ class VisionDB(TableManager):
     def list_objects(self, name: Optional[str] = None) -> list[dict]:
         return self.list_rows({"name": name} if name else None)
 
+class HomePositionsDB(TableManager):
+    """The 'home_positions' table (joint configurations per part/box)."""
 
+    def __init__(self, db: Optional[WaraDB] = None, create: bool = True):
+        super().__init__(HOME_POSITIONS_SPEC, db=db, create=create)
+
+    def get_joints(self, name: str, radians: bool = True) -> Optional[list]:
+        """[J1..J7] for `name`. Values are stored in degrees (J7 is the gripper opening and is not converted)."""
+        row = self.t.get(self.table, {"name": name})
+        if row is None:
+            return None
+        j = [float(row[f"J{i}"]) for i in range(1, 8)]
+        if radians:
+            j[:6] = [v * 3.141592653589793 / 180.0 for v in j[:6]]
+        return j
+    
 # ----------------------------------------------------------------------------
 USAGE = ("Usage: python DB_updates.py [assets|vision] [sync|list|rename OLD NEW] "
          "[--dry-run] [--prune] [--prune-columns] [--keep-poses] [--reset-runtime]\n"
@@ -516,8 +562,12 @@ def _print_rows(mgr: TableManager) -> None:
     print(f"\n[{mgr.table}]")
     for r in mgr.list_rows():
         label = str(r[pk]) if pk == "name" else f"{r[pk]} {r.get('name', '')}"
-        extra = f" enabled={r['enabled']}" if "enabled" in r else ""
-        print(f"{label:16}{extra} pos={r['pos']} quat={r['quat']}")
+        if "pos" in r:
+            extra = f" enabled={r['enabled']}" if "enabled" in r else ""
+            print(f"{label:16}{extra} pos={r['pos']} quat={r['quat']}")
+        else:
+            joints = [r[f"J{i}"] for i in range(1, 8)]
+            print(f"{label:16} joints={joints}")
 
 
 if __name__ == "__main__":
