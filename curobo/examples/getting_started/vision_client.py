@@ -50,7 +50,7 @@ class VisionClient:
         with self.warm_lock:
             if not self.warmed:
                 print("[vision] warming up...")
-                print(f"[vision] warm-up reply: {self.request('warm-up')}")
+                # print(f"[vision] warm-up reply: {self.request('warm-up')}")
                 self.warmed = True
 
 
@@ -88,11 +88,93 @@ def detect_best_grasp(T_base_tcp: Optional[np.ndarray] = None) -> Optional[dict]
         print("[detect] WARNING: no T_base_tcp given, pose is still TCP-relative")
 
     qx, qy, qz, qw = R.from_matrix(T[:3, :3]).as_quat()
-    print(f"[detect] score {reply.get('best_grasp_score')}, "
-          f"object index {reply.get('selected_object_index')}, "
-          f"total {reply.get('timing_ms', {}).get('total')} ms")
+    print(f"total {reply.get('timing_ms', {}).get('total')} ms")
     return {"x": float(T[0, 3]), "y": float(T[1, 3]), "z": float(T[2, 3]),
             "qw": float(qw), "qx": float(qx), "qy": float(qy), "qz": float(qz)}
+
+# def detect_part_cuboid(T_base_tcp: Optional[np.ndarray] = None) -> Optional[dict]:
+#     """Bounding cuboid of the detected part, in the robot BASE frame, or None.
+
+#     Perception returns the cuboid pose in the TCP frame; it is converted here using T_base_tcp
+#     (tool pose at the moment the image was taken).
+
+#     Returns {"x","y","z","qw","qx","qy","qz","sx","sy","sz"}  (metres, wxyz, full edge lengths).
+#     """
+#     reply = _client.request("bin-picking")      
+#     if reply is None:
+#         return None
+#     obb = reply.get("obb_xyzrxryrzlwh")
+#     if obb is None or len(obb) != 9:
+#         print(f"[vision] bad or missing obb_xyzrxryrzlwh: {obb}")
+#         return None
+
+#     # cuboid pose in the TCP frame -> 4x4 (rx, ry, rz = rotation vector, UR convention)
+#     T_tcp_obb = np.eye(4)
+#     T_tcp_obb[:3, :3] = R.from_rotvec([float(v) for v in obb[3:6]]).as_matrix()
+#     T_tcp_obb[:3, 3] = [float(v) for v in obb[:3]]
+#     l, w, h = (float(v) for v in obb[6:9])
+
+#     # TCP frame -> robot base frame
+#     T_base_obb = np.asarray(T_base_tcp, dtype=float) @ T_tcp_obb
+#     qx, qy, qz, qw = R.from_matrix(T_base_obb[:3, :3]).as_quat()   # scipy returns xyzw
+
+#     return {
+#         "x": float(T_base_obb[0, 3]), "y": float(T_base_obb[1, 3]), "z": float(T_base_obb[2, 3]),
+#         "qw": float(qw), "qx": float(qx), "qy": float(qy), "qz": float(qz),
+#         "sx": l, "sy": w, "sz": h,
+#     }
+
+def _cuboid_from_reply(reply: dict, T_base_tcp: Optional[np.ndarray]) -> Optional[dict]:
+    """obb_xyzrxryrzlwh (TCP frame) -> base-frame cuboid dict, or None."""
+    obb = reply.get("obb_xyzrxryrzlwh")
+    if obb is None or len(obb) != 9:
+        print(f"[vision] bad or missing obb_xyzrxryrzlwh: {obb}")
+        return None
+
+    T_tcp_obb = np.eye(4)
+    T_tcp_obb[:3, :3] = R.from_rotvec([float(v) for v in obb[3:6]]).as_matrix()
+    T_tcp_obb[:3, 3] = [float(v) for v in obb[:3]]
+    l, w, h = (float(v) for v in obb[6:9])
+
+    T_base_obb = np.asarray(T_base_tcp, dtype=float) @ T_tcp_obb
+    qx, qy, qz, qw = R.from_matrix(T_base_obb[:3, :3]).as_quat()
+    return {
+        "x": float(T_base_obb[0, 3]), "y": float(T_base_obb[1, 3]), "z": float(T_base_obb[2, 3]),
+        "qw": float(qw), "qx": float(qx), "qy": float(qy), "qz": float(qz),
+        "sx": l, "sy": w, "sz": h,
+    }
+
+
+def detect_grasp_and_cuboid(T_base_tcp: Optional[np.ndarray] = None):
+    """ONE 'bin-picking' request -> (grasp, cuboid, bin_pose), all in the robot base frame.
+    grasp    = {"x","y","z","qw","qx","qy","qz"} or None
+    cuboid   = {"x","y","z","qw","qx","qy","qz","sx","sy","sz"} or None
+    bin_pose = {"x","y","z","qw","qx","qy","qz"} or None  (from BIN_POSE_KEY, optional)"""
+    _client.warm_up()
+    reply = _client.request("bin-picking")
+    if reply.get("status") != "ok":
+        print(f"[detect] service error: {reply}")
+        return None, None, None
+
+    # bin center is optional and independent of whether a grasp was found
+    bin_pose = None
+    bin_raw = reply.get(BIN_POSE_KEY)
+    if bin_raw is not None:
+        try:
+            bin_pose = _pose6_to_dict(bin_raw, T_base_tcp)
+        except Exception as e:
+            print(f"[detect] bad '{BIN_POSE_KEY}': {e}")
+    else:
+        print(f"[detect] no '{BIN_POSE_KEY}' in reply - bin not updated")
+
+    if reply.get(POSE_KEY) is None or reply.get("num_grasps", 0) == 0:
+        print("[detect] no grasp found")
+        return None, None, bin_pose
+
+    grasp = _pose6_to_dict(reply[POSE_KEY], T_base_tcp)
+    cuboid = _cuboid_from_reply(reply, T_base_tcp)
+    print(f"total {reply.get('timing_ms', {}).get('total')} ms")
+    return grasp, cuboid, bin_pose
 
 def _pose6_to_dict(p, T_base_tcp: Optional[np.ndarray]) -> dict:
     """[x, y, z, rx, ry, rz] (rotation vector, TCP-relative) -> {"x","y","z","qw","qx","qy","qz"}.

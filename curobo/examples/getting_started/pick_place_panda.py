@@ -27,6 +27,7 @@ import sys
 from pathlib import Path
 from typing import List, Optional
 import math
+import html
 
 import torch
 import numpy as np
@@ -53,7 +54,7 @@ import time
 
 from wara_tables import Tables
 from Openplx_loader import get_obstacle_collision_data, get_visual_mesh_data, parse_openplx_file, compose_pose_wxyz
-from vision_client import detect_best_grasp, detect_bins, detect_latch_point, warm_up as vision_warm_up
+from vision_client import detect_bins, detect_latch_point, detect_grasp_and_cuboid, warm_up as vision_warm_up
 
 ROBOT_IP = "192.168.10.12" # ---> IP of the robot thorugh ethernet
 DB_IP = "192.168.50.227" # --> IP of the external database server (eduroom/new network)
@@ -63,6 +64,8 @@ UR_JOINT_ORDER = ["shoulder_pan_joint", "shoulder_lift_joint", "elbow_joint","wr
 # HOME_JOINTS_UR = [0.0, -1.57, 1.57, -1.57, -1.57, 0.0, 0.0250] # ---> Home joint configuration for robot to look in the box
 # HOME_JOINTS_UR = [-2.38, -1.80, -1.23, -1.67, -4.70, 3.36, 0.0250] # ---> Home joint configuration for robot to look in the box
 HOME_JOINTS_UR = [-95.59, -106.16, -153.86, 52.25, -239.55, 161.09, 0.0250]
+
+CUBOID_KEYS = ["x", "y", "z", "qw", "qx", "qy", "qz", "sx", "sy", "sz"]
 
 VISION_SETTLE_S = 1.5
 
@@ -103,11 +106,12 @@ SWEEP_DIR_LOCAL = np.array([0.0, 0.0, 1.0])   # sweep along box -X
 SWEEP_LENGTH = 0.20
 SWEEP_STEP = 0.10
 TOOL_IN_BOX = R.from_euler("x", 90, degrees=True) * R.from_euler("z", 90, degrees=True)
-UNHOOK_OFFSET = np.array([0.0, 0.0, -0.10]) # offset to unhook the box from the edge after sweeping (in box frame)
+UNHOOK_OFFSET = np.array([0.0, 0.0, -0.15]) # offset to unhook the box from the edge after sweeping (in box frame)
 
 SWEEP_DIR_WORLD = np.array([0.0, 1.0, 0.0])
 HOVER_DIR_WORLD = np.array([0.0, 0.0, 1.0])
 LATCH_ROLL_FIX = R.from_euler("z", 90, degrees=True)
+HOVER_APPROACH_DIST = 0.05
 
 ROTATE_ANGLE_DEG = 20.0 # angle to rotate the box around the X axis (in degrees)
 
@@ -182,6 +186,10 @@ def interactive_motion_planning(robot_file="franka.yml", scene_file="collision_t
     planner.warmup(enable_graph=True, num_warmup_iterations=5)
     interp_dt = planner.trajopt_solver.config.interpolation_dt
     is_moving = False
+
+    estop_event = threading.Event()      # latched until "Release E-Stop"
+    workers = []                          # worker threads, so release can wait for them
+
     planner_lock = threading.Lock()
     
     part_names = [a["name"] for a in t.select("Assets_library", where={"role": "part"}, order_by="name")]
@@ -194,6 +202,15 @@ def interactive_motion_planning(robot_file="franka.yml", scene_file="collision_t
     vision_warming = {"busy": False}
 
     order_lock = threading.Lock()
+
+    def stopped():
+        return estop_event.is_set() or not is_moving
+
+    def start_worker(fn, *args):
+        workers[:] = [w for w in workers if w.is_alive()]
+        th = threading.Thread(target=fn, args=args, daemon=True)
+        workers.append(th)
+        th.start()
 
     def box_for(part_name):
         return f"{part_name}_box"
@@ -219,16 +236,32 @@ def interactive_motion_planning(robot_file="franka.yml", scene_file="collision_t
         rows = t.select("vision", where={"object_id": object_id})
         return rows[0] if rows else None
 
+    # def run_cuboid_detection(op_row):
+    #     if SIMULATE_DETECTION:
+    #         return {"x": 0.6, "y": 0.0, "z": 0.3, "qw": 1.0, "qx": 0.0, "qy": 0.0, "qz": 0.0,
+    #                 "sx": 0.05, "sy": 0.05, "sz": 0.05}
+    #     js = get_robot_joint_state(planner) if rtde_state["connected"] else current_state
+    #     T_base_tcp = _tool_T(js.squeeze(0))
+    #     c = detect_part_cuboid(T_base_tcp)
+    #     if c is not None and not all(k in c for k in CUBOID_KEYS):
+    #         print("[detect] cuboid result is missing keys")
+    #         return None
+    #     return c
+    
     def run_detection(op_row):
-        js = get_robot_joint_state(planner) if rtde_state["connected"] else current_state
-        T_base_tcp = _tool_T(js.squeeze(0))          # tool pose at home, where the image is taken
-        pose = detect_best_grasp(T_base_tcp)
+        """One vision call -> (grasp_pose, cuboid, bin_pose), all in the base frame."""
         if SIMULATE_DETECTION:
             print(f"[detect] SIMULATED detection for {op_row['name']}")
-            return {"x": 0.6, "y": 0.0, "z": 0.3, "qw": 0.0, "qx": 1.0, "qy": 0.0, "qz": 0.0}
-        if pose is not None:
-            print(f"[detect] grasp in base frame: {[round(pose[k], 3) for k in ('x', 'y', 'z')]}")
-        return pose
+            return ({"x": 0.6, "y": 0.0, "z": 0.3, "qw": 0.0, "qx": 1.0, "qy": 0.0, "qz": 0.0},
+                    {"x": 0.6, "y": 0.0, "z": 0.3, "qw": 1.0, "qx": 0.0, "qy": 0.0, "qz": 0.0,
+                     "sx": 0.05, "sy": 0.05, "sz": 0.05},
+                    None)
+        js = get_robot_joint_state(planner) if rtde_state["connected"] else current_state
+        T_base_tcp = _tool_T(js.squeeze(0))
+        grasp, cuboid, bin_pose = detect_grasp_and_cuboid(T_base_tcp)
+        if grasp is not None:
+            print(f"[detect] grasp in base frame: {[round(grasp[k], 3) for k in ('x', 'y', 'z')]}")
+        return grasp, cuboid, bin_pose
 
     def update_obstacles():
         for k in list(obstacle_frames.keys()):
@@ -298,9 +331,12 @@ def interactive_motion_planning(robot_file="franka.yml", scene_file="collision_t
         idx_map = [planner.joint_names.index(j) for j in UR_JOINT_ORDER] if use_robot else None
 
         for i in range(n_steps):
-            if not is_moving:
+            if not is_moving or estop_event.is_set():
                 if use_robot:
                     rtde_state["control"].servoStop()
+                if i > 0:   # sim: remember where the robot actually stopped
+                    current_state = JointState.from_position(
+                        traj.position[0, i - 1, :].unsqueeze(0), joint_names=traj.joint_names)
                 return
             waypoint = JointState.from_position(
                 traj.position[0, i, :].unsqueeze(0),
@@ -391,7 +427,7 @@ def interactive_motion_planning(robot_file="franka.yml", scene_file="collision_t
             T_rel = np.linalg.inv(T_tool) @ _T(np.array(frame.position), np.array(frame.wxyz))
 
             T_end_in_link = np.eye(4)
-            T_end_in_link[2, 3] = 0.1455
+            T_end_in_link[2, 3] = 0.142
             # T_link = T_tool @ np.linalg.inv(T_end_in_link)
             # link_cuboids = _part_link_cuboids(EDGE_BOX_NAME, T_link)
 
@@ -457,7 +493,13 @@ def interactive_motion_planning(robot_file="franka.yml", scene_file="collision_t
             sweep_vec = R_box.apply(SWEEP_DIR_WORLD) * SWEEP_LENGTH
             
             set_part_collision_enabled(box_name, False) # turning off so hand dont collide with box
-            if not go_to(hover, tool_quat): # align the endeffector to the bottom edge of the box
+            # Approach `hover` along the reverse sweep direction, so the last HOVER_APPROACH_DIST
+            # of the motion is a straight line travelling opposite to the sweep.
+            sweep_unit = sweep_vec / np.linalg.norm(sweep_vec)
+            pre_hover = hover + sweep_unit * HOVER_APPROACH_DIST
+            if not go_to(pre_hover, tool_quat):          # free-space move to the start of the run-in
+                return
+            if not go_linear(hover, R_tool, tool_quat):  # straight line, direction = -sweep
                 return
 
             
@@ -482,12 +524,18 @@ def interactive_motion_planning(robot_file="franka.yml", scene_file="collision_t
             clear_attached_spheres()
             attached_idx = None
             _sync_part_colliders(box_name)
-            set_part_collision_enabled(box_name, False) # turning off so hand dont collide with box
+            # set_part_collision_enabled(box_name, False) # turning off so hand dont collide with box
                                 
             if not go_linear(hover + sweep_vec + UNHOOK_OFFSET, R_tool, tool_quat):
                 return
                 
             rotate_part_about_axis(box_name, "y", ROTATE_ANGLE_DEG) # Rotate the box about the X axis
+            set_part_collision_enabled(box_name, True)
+
+            unhook_pos = hover + sweep_vec + UNHOOK_OFFSET
+            if not go_linear(unhook_pos + sweep_unit * HOVER_APPROACH_DIST, R_tool, tool_quat):
+                return
+            
             ok = True
         except Exception as e:
             print(f"[pull_bin] {box_name} failed: {e}")
@@ -495,7 +543,7 @@ def interactive_motion_planning(robot_file="franka.yml", scene_file="collision_t
             if is_moving and not move_to_home():
                 print("Could not reach home")
         return ok and is_moving
-
+    
     def ensure_boxes_pulled(part_names_needed):
         nonlocal is_moving
         if is_moving:
@@ -521,6 +569,9 @@ def interactive_motion_planning(robot_file="franka.yml", scene_file="collision_t
             is_moving = False
 
     def on_edge_sweep(_):          # the "Pull Bin" button
+        if estop_event.is_set():
+            print("E-stop active - release it first")
+            return
         parts = list(order_ordered.keys())
         if not parts:
             print("No active order")
@@ -529,7 +580,8 @@ def interactive_motion_planning(robot_file="franka.yml", scene_file="collision_t
         if not missing:
             print("All bins already pulled - nothing to do")
             return
-        threading.Thread(target=ensure_boxes_pulled, args=(missing,), daemon=True).start()
+        # threading.Thread(target=ensure_boxes_pulled, args=(missing,), daemon=True).start()
+        start_worker(ensure_boxes_pulled, missing)
 
     def get_part_collision_names(part_name):
         record = movable_parts.get(part_name)
@@ -539,7 +591,9 @@ def interactive_motion_planning(robot_file="franka.yml", scene_file="collision_t
         
     def on_grasp(_):
         nonlocal is_moving
-        if is_moving:
+        if is_moving or estop_event.is_set():
+            if estop_event.is_set():
+                print("E-stop active - release it first")
             return
 
 
@@ -561,33 +615,60 @@ def interactive_motion_planning(robot_file="franka.yml", scene_file="collision_t
                 GoalToolPose.from_poses({planner.tool_frames[0]: target}, num_goalset=1),
                 active_js,
                 plan_approach_to_grasp=True, plan_grasp_to_lift=True,
-                grasp_lift_in_tool_frame=True,
+                grasp_lift_offset=-0.40,grasp_lift_in_tool_frame=True,
             )
             if result is None or result.success is None or not result.success.any():
                 print(f"Grasp planning failed for {part}")
-                set_part_collision_enabled(part, True)
+                remove_part(part)
                 return "pick_failed"
 
+            if stopped():
+                return "aborted"
+            
             # ---- pick: approach + grasp ----
             # traj_plot.image = _create_trajectory_image(result.approach_interpolated_trajectory, planner.joint_names, title=f"{part}: Approach")
             if robot_toggle.value:
                 rtde_state["gripper"].move_and_wait_for_pos(0, 255, 255)
             execute_trajectory(result.approach_interpolated_trajectory, result.approach_interpolated_last_tstep)
-            # traj_plot.image = _create_trajectory_image(result.grasp_interpolated_trajectory, planner.joint_names, title=f"{part}: Grasp")
+            if stopped():
+                return "aborted"
             execute_trajectory(result.grasp_interpolated_trajectory, result.grasp_interpolated_last_tstep)
+            if stopped():
+                return "aborted"
             if robot_toggle.value:
-                rtde_state["gripper"].move_and_wait_for_pos(255, 255, 255)
+                if not close_gripper_and_check():
+                    print(f"Grasp failed for {part} - gripper is empty")
+                    rtde_state["gripper"].move_and_wait_for_pos(0, 255, 255)   # reopen
+                    remove_part(part)
+                    return "grasp_failed"
 
             # ---- attach: part becomes spheres on the gripper link ----
             frame = obstacle_frames[part]
             T_rel = np.linalg.inv(_tool_T(current_state.squeeze(0))) @ _T(np.array(frame.position), np.array(frame.wxyz))
 
+            def plan_to_pose(start_js, pos, quat_wxyz):
+                goal = Pose.from_numpy(np.array(pos, dtype=float), np.array(quat_wxyz, dtype=float))
+                return planner.plan_pose(
+                    GoalToolPose.from_poses({planner.tool_frames[0]: goal}, num_goalset=1),
+                    planner.kinematics.get_active_js(start_js.clone()),
+                )
+
+            # ---- 1) execute the lift first (the part frame follows the tool visually) ----
+            _execute_attached(result.lift_interpolated_trajectory, result.lift_interpolated_last_tstep, part, T_rel)
+            if not is_moving:
+                return "place_failed"
+            if stopped():
+                return "aborted"
+
+            # ---- 2) attach the part to the gripper link at the lifted pose ----
+            if rtde_state["connected"]:
+                current_state = get_robot_joint_state(planner)
             grasp_js = planner.kinematics.get_active_js(current_state.clone())
 
             T_end_in_link = np.eye(4)
-            T_end_in_link[2, 3] = 0.1455
+            T_end_in_link[2, 3] = 0.142
             T_link = _tool_T(current_state.squeeze(0)) @ np.linalg.inv(T_end_in_link)
-            link_cuboids = _part_link_cuboids(part, T_link)
+            link_cuboids = _part_link_cuboids(part, T_link)      # uses the frame's current (lifted) pose
 
             _, mask_before = _active_mask(current_state)
 
@@ -604,21 +685,12 @@ def interactive_motion_planning(robot_file="franka.yml", scene_file="collision_t
                     f"/debug/attached/{i}", radius=float(r), color=(255, 0, 0),
                     position=(float(x), float(y), float(z)), opacity=0.4)
 
-            # ---- plan place NOW, with the part attached ----
-            lift_traj = result.lift_interpolated_trajectory.squeeze(0)
-            n_lift = int(result.lift_interpolated_last_tstep.view(-1)[0].item())
-            post_lift = JointState.from_position(lift_traj.position[0, n_lift - 1, :].unsqueeze(0),
-                                                 joint_names=lift_traj.joint_names)
+            # ---- 3) plan the place from the current (post-lift) state, with the part attached ----
+            drop_frame = obstacle_frames["drop_zone"]
+            drop_pos = np.array(drop_frame.position) + np.array([0.0, 0.0, 0.1])
+            drop_quat = [0.0, 1.0, 0.0, 0.0]                      # wxyz, tool pointing down
 
-            drop_frame = obstacle_frames["drop_zone"] 
-            drop_pos = np.array(drop_frame.position) + [0.0, 0.0, 0.1]  # drop 5cm above the drop zone
-            drop = Pose.from_numpy(drop_pos, [0.0, 1.0, 0.0, 0.0])
-            place_result = planner.plan_grasp(
-                GoalToolPose.from_poses({planner.tool_frames[0]: drop}, num_goalset=1),
-                planner.kinematics.get_active_js(post_lift.clone()),
-                plan_approach_to_grasp=True, plan_grasp_to_lift=True,
-                grasp_lift_in_tool_frame=True,
-            )
+            place_result = plan_to_pose(current_state, drop_pos, drop_quat)
             if place_result is None or place_result.success is None or not place_result.success.any():
                 print(f"Place planning failed for {part} - part is attached and the robot is still holding it")
                 planner.attachment_manager.detach(link_name="robotiq_hande_link", enable_obstacle_names=part_cols)
@@ -626,28 +698,18 @@ def interactive_motion_planning(robot_file="franka.yml", scene_file="collision_t
                 attached_idx = None
                 return "place_failed"
 
-            # ---- carry ----
-            # traj_plot.image = _create_trajectory_image(result.lift_interpolated_trajectory, planner.joint_names, title=f"{part}: Lift")
-            _execute_attached(result.lift_interpolated_trajectory, result.lift_interpolated_last_tstep, part, T_rel)
-            for traj_, last_, title in [
-                (place_result.approach_interpolated_trajectory, place_result.approach_interpolated_last_tstep, "Approach Drop"),
-                (place_result.grasp_interpolated_trajectory,    place_result.grasp_interpolated_last_tstep,    "Drop"),
-            ]:
-                # traj_plot.image = _create_trajectory_image(traj_, planner.joint_names, title=f"{part}: {title}")
-                _execute_attached(traj_, last_, part, T_rel)
-
-            # ---- release + detach ----
+            # ---- 4) carry to the drop zone ----
+            _execute_attached(place_result.interpolated_trajectory, place_result.interpolated_last_tstep, part, T_rel)
+            if stopped():
+                return "aborted"
             if robot_toggle.value:
                 rtde_state["gripper"].move_and_wait_for_pos(0, 255, 255)
 
             planner.attachment_manager.detach(link_name="robotiq_hande_link", enable_obstacle_names=part_cols)
             clear_attached_spheres()
             attached_idx = None
-            _sync_part_colliders(part)                   # colliders at the new pose
-            set_part_collision_enabled(part, False) # turning off the collider so the next objects dont collide with the placed objects
-
-            # traj_plot.image = _create_trajectory_image(place_result.lift_interpolated_trajectory, planner.joint_names, title=f"{part}: Lift Up")
-            execute_trajectory(place_result.lift_interpolated_trajectory, place_result.lift_interpolated_last_tstep)
+            _sync_part_colliders(part)
+            set_part_collision_enabled(part, False)
             return "done"
         
         def plan_grasp_and_execute():
@@ -663,7 +725,10 @@ def interactive_motion_planning(robot_file="franka.yml", scene_file="collision_t
             
             is_moving = True
             try:
+                
                 n_placed = 0
+                grasp_attempts = {}          # object_id -> failed grasps so far
+                MAX_GRASP_RETRIES = 2
                 while is_moving and order_active():
                     op = next_pending_vision_row()          # next operation in the list
                     if op is None:
@@ -671,22 +736,34 @@ def interactive_motion_planning(robot_file="franka.yml", scene_file="collision_t
                         break
 
                     # 1) go where the camera can see the bin
-                    if not move_to_home("table_top"):
+                    if not move_to_home(op["name"]):
                         print("Could not reach home - stopping")
                         break
 
                     # 2) detect ONE object of this type (retry a couple of times)
-                    pose = None
+                    pose = cuboid = bin_pose = None
                     for attempt in range(1, DETECT_RETRIES + 1):
                         try:
-                            pose = run_detection(op)
+                            pose, cuboid, b = run_detection(op)
+                            if b is not None:
+                                bin_pose = b          # keep the bin even if the grasp is missing
                         except Exception as e:
                             print(f"[detect] failed: {e}")
-                            pose = None
-                        if pose is not None:
+                            pose = cuboid = None
+                        if pose is not None and cuboid is not None:
                             break
                         print(f"[detect] no {op['name']} found (attempt {attempt}/{DETECT_RETRIES})")
-                    if pose is None:
+
+                    # 2b) snap the bin to the detected bin center (skipped if none was reported)
+                    if bin_pose is not None:
+                        bin_name = box_for(op["name"])
+                        if add_or_move_part(bin_name, bin_pose, instance_name=bin_name) is not None:
+                            update_obstacles()
+                            print(f"[bin] {bin_name} snapped to {[round(bin_pose[k], 3) for k in ('x', 'y', 'z')]}")
+                        else:
+                            print(f"[bin] could not add {bin_name} - continuing without it")
+
+                    if pose is None or cuboid is None:
                         print(f"Skipping operation {op['object_id']} ({op['name']}): not detected")
                         processed_ids.add(op["object_id"])
                         continue
@@ -698,13 +775,32 @@ def interactive_motion_planning(robot_file="franka.yml", scene_file="collision_t
                         print(f"Pose for operation {op['object_id']} was not stored correctly - stopping")
                         break
 
-                    # 4) add to the scene and pick and place
-                    part = add_vision_part(v)
+                    # 4) add the cuboid to the scene and pick and place
+                    part = add_vision_part(v, cuboid)
                     if part is None:
                         processed_ids.add(op["object_id"])
                         continue
                     print(f"=== Pick and place {part} ===")
                     status = pick_and_place(part, n_placed)
+                    if status == "aborted":
+                        print("Stopped - leaving the pick and place loop")
+                        break
+                    if status == "grasp_failed":
+                        # pick_and_place already reopened the gripper and removed the part from the scene
+                        oid = op["object_id"]
+                        grasp_attempts[oid] = grasp_attempts.get(oid, 0) + 1
+                        vision_update(oid, {k: None for k in POSE_KEYS})   # clear the stale pose
+                        print(f"Grasp failed for {part} (attempt {grasp_attempts[oid]}/{MAX_GRASP_RETRIES})")
+
+                        if not move_to_home(op["name"]):
+                            print("Could not reach home - stopping")
+                            break
+
+                        if grasp_attempts[oid] >= MAX_GRASP_RETRIES:
+                            print(f"Giving up on operation {oid} ({op['name']}) after {MAX_GRASP_RETRIES} failed grasps")
+                            processed_ids.add(oid)
+                        continue          # not processed -> the same operation is detected again
+
                     processed_ids.add(op["object_id"])
 
                     if status == "done":
@@ -715,6 +811,7 @@ def interactive_motion_planning(robot_file="franka.yml", scene_file="collision_t
                         break
                     else:
                         print(f"Skipping {part}")
+                        vision_update(op["object_id"], {k: None for k in POSE_KEYS})
 
                 print(f"Finished: {n_placed} part(s) placed")
                 print("Order complete" if not order_active()
@@ -722,7 +819,8 @@ def interactive_motion_planning(robot_file="franka.yml", scene_file="collision_t
             finally:
                 is_moving = False
 
-        threading.Thread(target=plan_grasp_and_execute, daemon=True).start()
+        # threading.Thread(target=plan_grasp_and_execute, daemon=True).start()
+        start_worker(plan_grasp_and_execute)
 
     def set_part_collision_enabled(part_name, enabled):
                 names = get_part_collision_names(part_name)
@@ -803,8 +901,13 @@ def interactive_motion_planning(robot_file="franka.yml", scene_file="collision_t
         positions_np = traj.position.cpu().numpy()
 
         for i in range(n_valid):
-            if not is_moving:
-                break
+            if not is_moving or estop_event.is_set():
+                if use_robot:
+                    rtde_state["control"].servoStop()
+                if i > 0:
+                    current_state = JointState.from_position(
+                        traj.position[0, i - 1, :].unsqueeze(0), joint_names=traj.joint_names)
+                return
             wp = JointState.from_position(traj.position[0, i, :].unsqueeze(0), joint_names=traj.joint_names)
             viser_viz.set_joint_state(wp.squeeze(0))
             update_attached_spheres(wp.squeeze(0))      # red spheres now follow the robot
@@ -1018,7 +1121,8 @@ def interactive_motion_planning(robot_file="franka.yml", scene_file="collision_t
             movable_parts[name] = part_record
             
     def add_static_parts():
-        STATIC_PARTS = ["rack_a", "box_a", "box_b", "drop_zone", "Liu_frame"]
+        # STATIC_PARTS = ["rack_a", "box_a", "box_b", "drop_zone", "Liu_frame"]
+        STATIC_PARTS = ["drop_zone", "Liu_frame"]
         for a in t.select("Assets_library", where={"name": STATIC_PARTS}, order_by="name"):
             if a["name"] in movable_parts:      # already loaded, don't duplicate
                 continue
@@ -1033,19 +1137,48 @@ def interactive_motion_planning(robot_file="franka.yml", scene_file="collision_t
                 return v
         return None
 
-    def add_vision_part(v):
-        """Add one vision object to the scene. Returns its instance name or None."""
+    def add_vision_part(v, cuboid):
+        """Add one vision object as a single detected cuboid. Returns its instance name or None."""
         name = f"{v['name']}_{v['object_id']}"
         if name in movable_parts:
             return name
-        assets = {a["name"]: a for a in t.select("Assets_library", where={"role": "part"})}
-        asset = assets.get(v["name"])
-        if asset is None or not asset["openplx_path"]:
-            print(f"[warn] vision object {v['object_id']} ('{v['name']}') has no asset with an openplx_path - skipped")
+        if cuboid is None:
+            print(f"[warn] no cuboid for vision object {v['object_id']} ('{v['name']}') - skipped")
             return None
-        pos  = [float(v[k]) for k in ("x", "y", "z")]
-        quat = [float(v[k]) for k in ("qw", "qx", "qy", "qz")]
-        add_movable_openplx_part(asset["openplx_path"], pos, quat, instance_name=name)
+
+        g_pos = [float(v[k]) for k in ("x", "y", "z")]
+        g_quat = [float(v[k]) for k in ("qw", "qx", "qy", "qz")]
+        c_pos = np.array([cuboid[k] for k in ("x", "y", "z")], dtype=float)
+        c_quat = [cuboid[k] for k in ("qw", "qx", "qy", "qz")]
+        dims = [float(cuboid[k]) for k in ("sx", "sy", "sz")]
+
+        # cuboid pose relative to the grasp frame
+        T_local = np.linalg.inv(_T(np.array(g_pos), np.array(g_quat))) @ _T(c_pos, np.array(c_quat))
+        qx, qy, qz, qw = R.from_matrix(T_local[:3, :3]).as_quat()
+        local_pos = list(T_local[:3, 3])
+        local_quat = [qw, qx, qy, qz]
+
+        control_frame = viser_viz.add_control_frame(f"/{name}", Pose.from_list(g_pos + g_quat))
+        obstacle_frames[name] = control_frame
+        old_obstacle_poses[name] = Pose.from_numpy(control_frame.position, control_frame.wxyz)
+
+        obstacle_name = f"{name}_cuboid"
+        world_pose = list(c_pos) + list(c_quat)
+        if planner.scene_collision_checker.check_obstacle_exists(obstacle_name):
+            planner.scene_collision_checker.update_obstacle_pose(obstacle_name, Pose.from_list(world_pose))
+            planner.scene_collision_checker.enable_obstacle(obstacle_name, enable=True)
+        else:
+            planner.scene_collision_checker.data.add_obstacle(
+                Cuboid(name=obstacle_name, pose=world_pose, dims=dims))
+
+        col_info = {"name": obstacle_name, "kind": "box", "dims": dims,
+                    "local_pos": local_pos, "local_quat": local_quat,
+                    "world_pos": list(c_pos), "world_quat": list(c_quat)}
+        col_info["debug_handle"] = server.scene.add_mesh_trimesh(
+            f"/{name}/cuboid", trimesh.creation.box(extents=dims),
+            position=np.array(local_pos), wxyz=np.array(local_quat))
+
+        movable_parts[name] = {"collision": [col_info], "mesh": None}
         return name
 
     def add_or_move_part(asset_name, pose, instance_name=None):
@@ -1096,7 +1229,43 @@ def interactive_motion_planning(robot_file="franka.yml", scene_file="collision_t
                 vision_warming["busy"] = False
 
         threading.Thread(target=_warm, daemon=True).start()
-          
+
+    def close_gripper_and_check():
+        """Close the gripper fully; return True if an object stopped it (something is held)."""
+        pos, status = rtde_state["gripper"].move_and_wait_for_pos(255, 255, 255)
+        holding = status == robotiq_gripper.RobotiqGripper.ObjectStatus.STOPPED_INNER_OBJECT
+        print(f"[gripper] position={pos}, status={status.name} -> {'holding object' if holding else 'EMPTY'}")
+        return holding
+
+    def remove_part(part_name):
+        """Remove a part from the scene: colliders, debug shapes, mesh, frame and bookkeeping."""
+        record = movable_parts.pop(part_name, None)
+        if record is not None:
+            for c in record["collision"]:
+                try:
+                    planner.scene_collision_checker.enable_obstacle(c["name"], enable=False)
+                except Exception as e:
+                    print(f"[remove] could not disable {c['name']}: {e}")
+                dh = c.get("debug_handle")
+                if dh is not None:
+                    try:
+                        dh.remove()
+                    except Exception:
+                        pass
+            mesh = record.get("mesh")
+            if mesh is not None:
+                try:
+                    mesh["handle"].remove()
+                except Exception:
+                    pass
+        frame = obstacle_frames.pop(part_name, None)
+        if frame is not None:
+            try:
+                frame.remove()
+            except Exception as e:
+                print(f"[remove] could not remove frame '{part_name}': {e}")
+        old_obstacle_poses.pop(part_name, None)
+    
     def on_refresh(_):
         nonlocal current_state, is_moving, attached_idx
 
@@ -1221,6 +1390,9 @@ def interactive_motion_planning(robot_file="franka.yml", scene_file="collision_t
         _render_order()
 
     def on_place_order(_):
+        if estop_event.is_set():
+            print("E-stop active - release it first")
+            return
         if is_moving:
             print("Cannot change the order while the robot is moving")
             return
@@ -1260,6 +1432,44 @@ def interactive_motion_planning(robot_file="franka.yml", scene_file="collision_t
                 return v
         return None
 
+    def on_estop(_):
+        nonlocal is_moving
+        estop_event.set()                 # latch: nothing new can start, running loops bail out
+        is_moving = False
+        print("!!! EMERGENCY STOP !!!")
+
+        ctl = rtde_state.get("control")
+        if rtde_state["connected"] and ctl is not None:
+            try:
+                ctl.servoStop(5.0)        # stop the servoJ stream right away
+                time.sleep(3 * interp_dt) # let the streaming loop see the flag...
+                ctl.servoStop(5.0)        # ...and catch a servoJ that was already in flight
+            except Exception as e:
+                print(f"[estop] robot stop failed: {e}")
+
+        grip = rtde_state.get("gripper")
+        if grip is not None:
+            try:
+                grip._set_var("GTO", 0)   # halt a gripper move in progress
+            except Exception as e:
+                print(f"[estop] gripper stop failed: {e}")
+
+    def on_estop_release(_):
+        nonlocal current_state
+        if any(w.is_alive() for w in workers):
+            print("[estop] worker still winding down - try again in a moment")
+            return
+        estop_event.clear()
+        if rtde_state["connected"]:
+            current_state = get_robot_joint_state(planner)
+            viser_viz.set_joint_state(current_state.squeeze(0))
+        print("E-stop released")
+
+    estop_btn = server.gui.add_button("EMERGENCY STOP", color="red")
+    estop_btn.on_click(on_estop)
+    estop_release_btn = server.gui.add_button("Release E-Stop", color="yellow")
+    estop_release_btn.on_click(on_estop_release)
+
     with server.gui.add_folder("Order"):
         order_inputs = {
             pn: server.gui.add_number(pn, initial_value=0, min=0, max=20, step=1)
@@ -1281,7 +1491,7 @@ def interactive_motion_planning(robot_file="franka.yml", scene_file="collision_t
     pull_bin_btn.on_click(on_edge_sweep)
     grasp_btn = server.gui.add_button("Grasp", color="blue")
     grasp_btn.on_click(on_grasp)
-    refresh_btn = server.gui.add_button("Refresh Scene", color="red")
+    refresh_btn = server.gui.add_button("Refresh Scene", color="orange")
     refresh_btn.on_click(on_refresh)
 
     print(f"\nInteractive Motion Planner running at http://localhost:{port}")
@@ -1310,15 +1520,24 @@ class _GuiStream:
         return getattr(self._mirror, name)
     
 class GuiLog:
-    def __init__(self, server, max_lines=150):
+    def __init__(self, server, max_lines=300, height_px=120):
         self._lines = collections.deque(maxlen=max_lines)
         self._partial = ""
         self._lock = threading.Lock()
         self._busy = False                # stops recursion if viser prints while we update
+        self._height = height_px
         with server.gui.add_folder("Log"):
-            self._md = server.gui.add_markdown("```\n(no messages yet)\n```")
+            # self._pause = server.gui.add_checkbox("Pause view (to scroll old logs)", initial_value=False)
+            self._html = server.gui.add_html(self._wrap("(no messages yet)"))
             clear_btn = server.gui.add_button("Clear log")
         clear_btn.on_click(lambda _: self.clear())
+        # self._pause.on_update(lambda _: self._refresh())
+
+    def _wrap(self, body):
+        return (f'<div style="height:{self._height}px; overflow-y:auto; overflow-x:hidden; '
+                'font-family:monospace; font-size:11px; line-height:1.35; '
+                'white-space:pre-wrap; word-break:break-word; padding:6px; '
+                f'border:1px solid #8886; border-radius:4px;">{body}</div>')
 
     def add(self, text):
         if self._busy:
@@ -1341,12 +1560,18 @@ class GuiLog:
     def clear(self):
         with self._lock:
             self._lines.clear()
-            self._render()
+            self._render(force=True)
 
-    def _render(self):
-        # newest first, so the latest message is always visible without scrolling
-        body = "\n".join(reversed(self._lines)).replace("```", "'''")
-        self._md.content = f"```\n{body or '(no messages yet)'}\n```"
+    def _refresh(self):
+        with self._lock:
+            self._render(force=True)
+
+    def _render(self, force=False):
+        # if self._pause.value and not force:
+        #     return
+        # newest first, so the latest message is visible without scrolling
+        body = html.escape("\n".join(reversed(self._lines))) or "(no messages yet)"
+        self._html.content = self._wrap(body)
 
 def main():
     """Main entry point."""
