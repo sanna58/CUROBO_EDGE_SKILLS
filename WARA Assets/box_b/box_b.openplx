@@ -1,4 +1,4 @@
--# Created by blender-openplx exporter
+# Created by blender-openplx exporter
 import @"box_b.obj" as ExportedMeshes.box_b.Root
 
 const blue_box is Visuals.Materials.Material:
@@ -18,24 +18,24 @@ trait box_bBody:
 		local_transform.rotation: {0.000000, 0.000000, 0.000000, 1.000000}
 		scale: {1.000000, 1.000000, 1.000000}
 	geometry_box_b_collision_001 is Physics3D.Geometries.Box:
-		local_transform.position: {-0.002306, -0.001889, 0.014354}
-		local_transform.rotation: {0.000000, 0.000000, 0.000000, 1.000000}
-		size: {0.398532, 0.592410, 0.010}
+		local_transform.position: {0.001889, -0.002306, 0.014354}
+		local_transform.rotation: {0.000000, 0.000000, 0.707107, 0.707107}
+		size: {0.398532, 0.592410, 0.005}
 	geometry_box_b_collision_002 is Physics3D.Geometries.Box:
-		local_transform.position: {-0.002306, 0.27185, 0.111590}
-		local_transform.rotation: {-0.044, 0.000000, 0.000000, 0.999}
+		local_transform.position: {-0.27185, -0.002306, 0.111590}
+		local_transform.rotation: {0.0, 0.0, 0.706429, 0.706429}
 		size: {0.398532, 0.022, 0.204111}
 	geometry_box_b_collision_003 is Physics3D.Geometries.Box:
-		local_transform.position: {-0.002306, -0.27559, 0.111590}
-		local_transform.rotation: {0.044, 0.000000, 0.000000, 0.999}
+		local_transform.position: {0.27559, -0.002306, 0.111590}
+		local_transform.rotation: {0.0, 0.0, 0.706429, 0.706429}
 		size: {0.398532, 0.022, 0.204111}
 	geometry_box_b_collision_004 is Physics3D.Geometries.Box:
-		local_transform.position: {0.18165, -0.001889, 0.11159}
-		local_transform.rotation: {0.0000, 0.044, 0.000000, 0.999}
+		local_transform.position: {0.001889, 0.18165, 0.11159}
+		local_transform.rotation: {0.0, 0.0, 0.706429, 0.706429}
 		size: {0.022, 0.592, 0.204111}
 	geometry_box_b_collision_005 is Physics3D.Geometries.Box:
-		local_transform.position: {-0.1886, -0.001889, 0.11159}
-		local_transform.rotation: {0.0000, -0.044, 0.000000, 0.999}
+		local_transform.position: {0.001889, -0.1886, 0.11159}
+		local_transform.rotation: {0.0, -0.0, 0.706429, 0.706429}
 		size: {0.022, 0.592, 0.204111}
 	inertia.mass: 1.0
 

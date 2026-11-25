@@ -1,0 +1,45 @@
+-# Created by blender-openplx exporter
+import @"box_b.obj" as ExportedMeshes.box_b.Root
+
+const blue_box is Visuals.Materials.Material:
+	with Visuals.Materials.SurfaceFeatures.BaseColor
+	with Visuals.Materials.SurfaceFeatures.Roughness
+	with Visuals.Materials.SurfaceFeatures.Metallic
+	base_color_tint: { 0, 0.00202864, 0.419714, 1.0}
+	roughness: 0.5
+	metallic: 0
+
+trait box_bBody:
+	kinematics.local_transform.position: {1.293186, 0.233653, 0.750381}
+	kinematics.local_transform.rotation: {0.000000, 0.000000, 0.707107, 0.707107}
+	visual_box_b is ExportedMeshes.box_b.Root with Visuals.Materials.VisualMaterialOverrideTrait:
+		material_override: blue_box
+		local_transform.position: {0.000000, -0.000000, 0.000000}
+		local_transform.rotation: {0.000000, 0.000000, 0.000000, 1.000000}
+		scale: {1.000000, 1.000000, 1.000000}
+	geometry_box_b_collision_001 is Physics3D.Geometries.Box:
+		local_transform.position: {-0.002306, -0.001889, 0.014354}
+		local_transform.rotation: {0.000000, 0.000000, 0.000000, 1.000000}
+		size: {0.398532, 0.592410, 0.010}
+	geometry_box_b_collision_002 is Physics3D.Geometries.Box:
+		local_transform.position: {-0.002306, 0.27185, 0.111590}
+		local_transform.rotation: {-0.044, 0.000000, 0.000000, 0.999}
+		size: {0.398532, 0.022, 0.204111}
+	geometry_box_b_collision_003 is Physics3D.Geometries.Box:
+		local_transform.position: {-0.002306, -0.27559, 0.111590}
+		local_transform.rotation: {0.044, 0.000000, 0.000000, 0.999}
+		size: {0.398532, 0.022, 0.204111}
+	geometry_box_b_collision_004 is Physics3D.Geometries.Box:
+		local_transform.position: {0.18165, -0.001889, 0.11159}
+		local_transform.rotation: {0.0000, 0.044, 0.000000, 0.999}
+		size: {0.022, 0.592, 0.204111}
+	geometry_box_b_collision_005 is Physics3D.Geometries.Box:
+		local_transform.position: {-0.1886, -0.001889, 0.11159}
+		local_transform.rotation: {0.0000, -0.044, 0.000000, 0.999}
+		size: {0.022, 0.592, 0.204111}
+	inertia.mass: 1.0
+
+box_b is Physics3D.System:
+	box_b is Physics3D.Bodies.RigidBody with box_bBody
+	collision_group is Simulation.CollisionGroup:
+		bodies: [box_b]

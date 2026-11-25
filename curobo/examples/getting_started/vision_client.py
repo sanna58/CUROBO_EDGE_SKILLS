@@ -9,6 +9,8 @@ from scipy.spatial.transform import Rotation as R
 VISION_ADDR = "tcp://localhost:5556"
 DETECT_TIMEOUT_MS = 3000000 # change this to a safe limit
 POSE_KEY = "best_grasp_xyzrxryrz"   # change this if the service renames the key once it returns the base frame
+GRASPS_KEY = "grasps_xyzrxryrz"
+MAX_GRASP_CANDIDATES = 3
 
 BIN_SERVICE = "pull_bin"                 # service name sent to the vision service
 BIN_POSE_KEY = "bin_center_xyzrxryrz"              # TODO: set to the key the service uses in its reply
@@ -145,18 +147,16 @@ def _cuboid_from_reply(reply: dict, T_base_tcp: Optional[np.ndarray]) -> Optiona
     }
 
 
-def detect_grasp_and_cuboid(T_base_tcp: Optional[np.ndarray] = None):
-    """ONE 'bin-picking' request -> (grasp, cuboid, bin_pose), all in the robot base frame.
-    grasp    = {"x","y","z","qw","qx","qy","qz"} or None
-    cuboid   = {"x","y","z","qw","qx","qy","qz","sx","sy","sz"} or None
-    bin_pose = {"x","y","z","qw","qx","qy","qz"} or None  (from BIN_POSE_KEY, optional)"""
+def detect_grasp_and_cuboid(T_base_tcp: Optional[np.ndarray] = None, success: bool = True, part: Optional[str] = None, service="bin-picking"):
     _client.warm_up()
-    reply = _client.request("bin-picking")
+    params = {"success": bool(success)}
+    if part:
+        params["part"] = part
+    reply = _client.request(service, **params)
     if reply.get("status") != "ok":
         print(f"[detect] service error: {reply}")
-        return None, None, None
+        return [], None, None
 
-    # bin center is optional and independent of whether a grasp was found
     bin_pose = None
     bin_raw = reply.get(BIN_POSE_KEY)
     if bin_raw is not None:
@@ -167,14 +167,21 @@ def detect_grasp_and_cuboid(T_base_tcp: Optional[np.ndarray] = None):
     else:
         print(f"[detect] no '{BIN_POSE_KEY}' in reply - bin not updated")
 
-    if reply.get(POSE_KEY) is None or reply.get("num_grasps", 0) == 0:
+    raw_grasps = reply.get(GRASPS_KEY)
+    if not raw_grasps or reply.get("num_grasps", 0) == 0:
         print("[detect] no grasp found")
-        return None, None, bin_pose
+        return [], None, bin_pose
 
-    grasp = _pose6_to_dict(reply[POSE_KEY], T_base_tcp)
+    grasps = []
+    for i, g in enumerate(raw_grasps[:MAX_GRASP_CANDIDATES]):
+        try:
+            grasps.append(_pose6_to_dict(g, T_base_tcp))
+        except Exception as e:
+            print(f"[detect] bad grasp #{i + 1}: {e}")
+
     cuboid = _cuboid_from_reply(reply, T_base_tcp)
-    print(f"total {reply.get('timing_ms', {}).get('total')} ms")
-    return grasp, cuboid, bin_pose
+    print(f"[detect] {len(grasps)} grasp candidate(s), total {reply.get('timing_ms', {}).get('total')} ms")
+    return grasps, cuboid, bin_pose
 
 def _pose6_to_dict(p, T_base_tcp: Optional[np.ndarray]) -> dict:
     """[x, y, z, rx, ry, rz] (rotation vector, TCP-relative) -> {"x","y","z","qw","qx","qy","qz"}.
