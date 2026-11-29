@@ -109,8 +109,8 @@ ASSETS_ROWS = [
         "name": "rack_a",
         "role": "static_part",
         "openplx_path": "WARA Assets/rack_a/rack_a.openplx",
-        "pos": [1.25, 0.0, -0.5],
-        "quat": [1.0, 0.0, 0.0, 0.0],  # wxyz
+        "pos": [0.0, 1.4, -0.8],
+        "quat": [0.7071068, 0.0, 0.0, 0.7071068],  # wxyz
     },
     {
         "name": "Liu_frame",
@@ -206,15 +206,15 @@ ASSETS_ROWS = [
     {
         "name": "part_a_box",
         "role": "box_part",
-        "openplx_path": "WARA Assets/LiU_blue/LiU_blue.openplx",
+        "openplx_path": "WARA Assets/box_b/box_b.openplx",
         "pos": [1.25, -0.25, 0.125],
-        "quat": [0.7071068, 0.0, 0.0, 0.7071068],
+        "quat": [1, 0.0, 0.0, 0.0],
     },
 
     {
         "name": "part_b_box",
         "role": "box_part",
-        "openplx_path": "WARA Assets/box_b/box_b_card.openplx",
+        "openplx_path": "WARA Assets/box_b/box_b.openplx",
         "pos": [1.25, -0.25, 0.125],
         "quat": [1, 0.0, 0.0, 0.0],
     },
@@ -229,7 +229,7 @@ ASSETS_ROWS = [
     {
         "name": "part_d_box",
         "role": "box_part",
-        "openplx_path": "WARA Assets/box_a/box_a.openplx",
+        "openplx_path": "WARA Assets/box_b/box_b.openplx",
         "pos": [1.25, -0.25, 0.125],
         "quat": [0.7071068, 0.0, 0.0, 0.7071068],
     },
@@ -299,8 +299,8 @@ HOME_POSITIONS_ROWS = [
     {"name": "part_d", "J1": -137.80, "J2": -109.33, "J3": -58.01, "J4": -101.88, "J5": 90.56, "J6": 191.97, "J7": 0.0250},
     {"name": "part_e", "J1": -137.80, "J2": -109.33, "J3": -58.01, "J4": -101.88, "J5": 90.56, "J6": 191.97, "J7": 0.0250},
     {"name": "table_top", "J1": -137.80, "J2": -109.33, "J3": -58.01, "J4": -101.88, "J5": -90.56, "J6": 191.97, "J7": 0.0250},
-    {"name": "part_a_bin_pull", "J1": -95.59, "J2": -106.16, "J3": -153.86, "J4": 52.25, "J5": -239.55, "J6": 161.09, "J7": 0.0250},
-    {"name": "part_b_bin_pull", "J1": -95.59, "J2": -106.16, "J3": -153.86, "J4": 52.25, "J5": -239.55, "J6": 161.09, "J7": 0.0250},
+    {"name": "part_a_bin_pull", "J1": -64.52, "J2": -96.59, "J3": -146.88, "J4": 25.37, "J5": 94.68, "J6": 183.04, "J7": 0.0250},
+    {"name": "part_b_bin_pull", "J1": -64.52, "J2": -96.59, "J3": -146.88, "J4": 25.37, "J5": 94.68, "J6": 183.04, "J7": 0.0250},
     {"name": "drop_zone", "J1": 4.28, "J2": -121.98, "J3": -77.33, "J4": -70.75, "J5": 90.40, "J6": 150.21, "J7": 0.0250},
 ]
 # ============================================================================

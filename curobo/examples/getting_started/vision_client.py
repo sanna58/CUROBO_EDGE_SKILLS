@@ -17,6 +17,8 @@ BIN_POSE_KEY = "bin_center_xyzrxryrz"              # TODO: set to the key the se
 
 LATCH_SERVICE = "pull_bin"            # TODO: service name the vision service expects
 LATCH_POSE_KEY = "latch_xyzrxryrz"                # TODO: key in the reply; 3 values [x,y,z] or 6 values [x,y,z,rx,ry,rz]
+
+HOSE_CUBOIDS_SERVICE = "get_hose_cuboids"
 class VisionClient:
     """REQ/REP client. A REQ socket is unusable after a timeout, so it is recreated."""
 
@@ -246,6 +248,40 @@ def detect_latch_point(T_base_tcp: Optional[np.ndarray] = None, require_orientat
     if p.shape == (6,):
         return _pose6_to_dict(p, T_base_tcp)    # x, y, z, qw, qx, qy, qz in the base frame
     raise ValueError(f"expected 3 or 6 values for the latching point, got {p.shape[0]}")
+
+
+def get_hose_cuboids(T_base_tcp: Optional[np.ndarray] = None) -> tuple:
+    """Trigger the 'get_hose_cuboids' service and return (accepted, cuboids, timing_ms).
+
+    Each cuboid's xyzrxryrz is reported relative to the TCP; when T_base_tcp (4x4) is
+    provided it is converted into the robot base frame (x, y, z, qw, qx, qy, qz) along
+    with dimensions sx (length), sy (width), sz (depth) and label.
+    """
+    reply = _client.request(HOSE_CUBOIDS_SERVICE)
+    if reply.get("status") != "ok":
+        print(f"[hose_cuboids] service error: {reply}")
+        return False, [], {}
+
+    accepted = bool(reply.get("accepted", False))
+    timing_ms = reply.get("timing_ms") or {}
+    cuboids = []
+    for c in reply.get("cuboids") or []:
+        try:
+            pose_base = _pose6_to_dict(c["xyzrxryrz"], T_base_tcp)
+            cuboids.append({
+                "label": c.get("label"),
+                **pose_base,
+                "sx": float(c["length"]),
+                "sy": float(c["width"]),
+                "sz": float(c["depth"]),
+                "xyzrxryrz": [float(v) for v in c["xyzrxryrz"]],
+            })
+        except Exception as e:
+            print(f"[hose_cuboids] skipping malformed cuboid {c}: {e}")
+
+    print(f"[hose_cuboids] accepted={accepted}, {len(cuboids)} cuboid(s), timing_ms={timing_ms}")
+    return accepted, cuboids, timing_ms
+
 
 if __name__ == "__main__":
     print(detect_best_grasp())

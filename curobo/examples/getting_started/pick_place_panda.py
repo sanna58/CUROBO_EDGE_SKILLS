@@ -45,6 +45,7 @@ from curobo.motion_planner import MotionPlanner, MotionPlannerCfg
 from curobo.types import ContentPath, GoalToolPose, JointState, Pose, ToolPoseCriteria
 from curobo.viewer import ViserVisualizer
 from curobo.scene import Scene, Cuboid, Mesh, Sphere, Cylinder
+from curobo.sphere_fit import SphereFitType
 import trimesh
 
 import rtde_control
@@ -54,7 +55,7 @@ import time
 
 from wara_tables import Tables
 from Openplx_loader import get_obstacle_collision_data, get_visual_mesh_data, parse_openplx_file, compose_pose_wxyz
-from vision_client import detect_bins, detect_latch_point, detect_grasp_and_cuboid, warm_up as vision_warm_up
+from vision_client import detect_bins, detect_latch_point, detect_grasp_and_cuboid, get_hose_cuboids, warm_up as vision_warm_up
 
 ROBOT_IP = "192.168.10.12" # ---> IP of the robot thorugh ethernet
 DB_IP = "192.168.50.227" # --> IP of the external database server (eduroom/new network)
@@ -77,51 +78,52 @@ def deg_to_rad(values):
     return [math.radians(v) for v in values]
 
 HOME_JOINTS_UR = deg_to_rad(HOME_JOINTS_UR)
-# ---> If pulling the box from above
-# EDGE_BOX_NAME = "box_b"
-# EDGE_LOCAL_OFFSET = [-0.20, 0.0, 0.05]          # edge point in the box frame (m)
-# EDGE_Z_OFFSET = 0.12                           # hover height above the edge point, along box +Z
-# SWEEP_DIR_LOCAL = np.array([-1.0, 0.0, 0.0])   # sweep along box -X
-# SWEEP_LENGTH = 0.30
-# SWEEP_STEP = 0.05
-# TOOL_IN_BOX = R.from_euler("y", 90, degrees=True)
-# UNHOOK_OFFSET = np.array([0.0, 0.0, 0.20]) # offset to unhook the box from the edge after sweeping (in box frame)
-
-# # ---> If pulling the box from below
-# EDGE_BOX_NAME = "box_b"
-# EDGE_LOCAL_OFFSET = [0.0, 0.30, 0.05]          # edge point in the box frame (m)
-# EDGE_Z_OFFSET = -0.05                           # hover height above the edge point, along box +Z
-# SWEEP_DIR_LOCAL = np.array([0.0, 1.0, 0.0])   # sweep along box -X
-# SWEEP_LENGTH = 0.20
-# SWEEP_STEP = 0.10
-# TOOL_IN_BOX = R.from_euler("x", 90, degrees=True) * R.from_euler("z", 90, degrees=True)
-# UNHOOK_OFFSET = np.array([0.0, 0.0, -0.20]) # offset to unhook the box from the edge after sweeping (in box frame)
-
 
 # ---> If pulling the box from below
 EDGE_BOX_NAME = "Husqvarna"
 EDGE_LOCAL_OFFSET = [0.0, 0.30, 0.05]          # edge point in the box frame (m)
-EDGE_Z_OFFSET = -0.10                           # hover height above the edge point, along box +Z
+EDGE_Z_OFFSET = -0.05                          # hover height above the edge point, along box +Z
 SWEEP_DIR_LOCAL = np.array([0.0, 0.0, 1.0])   # sweep along box -X
-SWEEP_LENGTH = 0.20
+SWEEP_LENGTH = 0.30
 SWEEP_STEP = 0.10
 TOOL_IN_BOX = R.from_euler("x", 90, degrees=True) * R.from_euler("z", 90, degrees=True)
-UNHOOK_OFFSET = np.array([0.0, 0.0, -0.15]) # offset to unhook the box from the edge after sweeping (in box frame)
+UNHOOK_OFFSET = np.array([0.0, 0.0, -0.05]) # offset to unhook the box from the edge after sweeping (in box frame)
+UNHOOK_FLANGE_ROT_DEG = 90.0                # fallback flange (wrist_3) rotation (deg) to unhook if linear unhook fails
 
 SWEEP_DIR_WORLD = np.array([0.0, 1.0, 0.0])
 HOVER_DIR_WORLD = np.array([0.0, 0.0, 1.0])
 LATCH_ROLL_FIX = R.from_euler("z", 90, degrees=True)
 HOVER_APPROACH_DIST = 0.05
+UNHOOK_RETRACT_DIST = 0.20    # linear retract distance (m) along sweep_unit after unhooking
 
-ROTATE_ANGLE_DEG = 20.0 # angle to rotate the box around the X axis (in degrees)
+ROTATE_ANGLE_DEG = 0.5 # angle to rotate the box around the X axis (in degrees)
 
 SIMULATE_DETECTION = False   # TODO: set False once the real detection script exists
 BIN_DROP_HEIGHT = 0.20
+RACK_A_Z = -1.05              # Z height (m) for snapping rack_a to a detected bin's (x, y)
+BIN_VIEW_Z_OFFSET = 0.60      # height (m) above bin center along bin normal to view inside the bin
+BIN_VIEW_BACK_OFFSET = 0.30   # offset (m) along the bin's axis toward the robot base
+BIN_VIEW_ROLL_DEG = 180.0     # optional roll (deg) around tool Z to align the wrist camera
 
 HOSE_PART = "part_d"
 HOSE_SERVICE = "hose_picking"
 HOSE_LIFT_WAIT_S = 3.0
-HOSE_FALLBACK_DIMS = (0.05, 0.05, 0.05)
+HOSE_WRIST3_TARGET_DEG = 100.0   # target wrist_3_joint angle (deg) after lifting a hose
+# Fits inside box_b inner cavity (0.54 x 0.365 x 0.209 m) with ~6 cm wall margin & ~4 cm floor margin
+HOSE_FALLBACK_DIMS = (0.42, 0.24, 0.14)
+HOSE_DUMMY_Z_LOCAL = 0.115       # dummy cuboid center Z (m) in bin frame (bottom 4 cm above floor, top 18.5 cm)
+
+# Measured protective stop in force_control_check.py: [8.35, 10.52, 108.96] N (|F| ≈ 109.8 N)
+PROTECTIVE_STOP_FORCE_N = 109.0
+FORCE_THRESHOLD_N = 25.0       # ~23% of protective stop: stops after FORCE_CONSECUTIVE samples
+FORCE_HARD_LIMIT_N = 55.0      # ~50% of protective stop: immediate single-sample stop on rigid impact
+FORCE_BASELINE_SAMPLES = 20
+FORCE_CONSECUTIVE = 2
+FORCE_IGNORE_STEPS = 3
+FORCE_POLL_DT = 0.008          # 125 Hz force polling during approach steps
+JOINT_DEVIATION_RAD = 0.01     # |target_q - actual_q| that counts as "being blocked"; calibrate, see below
+DEV_CONSECUTIVE = 2
+APPROACH_SPEED_MPS = 0.10      # fixed linear TCP speed (m/s) during pre-grasp approach
 
 def send_joint_trajectory_to_robot(rtde_c, trajectory, joint_names, dt,
                                     last_tstep=None, velocity=0.5,
@@ -158,6 +160,7 @@ def interactive_motion_planning(robot_file="franka.yml", scene_file="collision_t
     attached_idx = None
     processed_ids = set()
     pulled_boxes = set()
+    order_home_override = {"pulled_ok": False, "joints": None}
 
     viser_viz = ViserVisualizer(
         content_path=ContentPath(robot_config_file=robot_file),
@@ -172,7 +175,7 @@ def interactive_motion_planning(robot_file="franka.yml", scene_file="collision_t
     sys.stdout = _GuiStream(gui_log, sys.__stdout__)
     sys.stderr = _GuiStream(gui_log, sys.__stderr__)
 
-    config = MotionPlannerCfg.create(robot=robot_file, scene_model=scene_file, collision_cache={"obb": 50, "mesh": 5}, num_ik_seeds=8, num_trajopt_seeds=1)
+    config = MotionPlannerCfg.create(robot=robot_file, scene_model=scene_file, collision_cache={"obb": 50, "mesh": 5}, num_ik_seeds=32, num_trajopt_seeds=6)
     planner = MotionPlanner(config)
 
     scene_cfg = config.scene_collision_cfg.scene_model
@@ -207,6 +210,17 @@ def interactive_motion_planning(robot_file="franka.yml", scene_file="collision_t
     
     vision_warming = {"busy": False}
 
+    contact = {"hit": False}
+
+    def read_force_baseline():
+        """Average TCP force (Fx, Fy, Fz) while the robot is standing still."""
+        rcv = rtde_state["receive"]
+        samples = []
+        for _ in range(FORCE_BASELINE_SAMPLES):
+            samples.append(np.array(rcv.getActualTCPForce()[:3], dtype=float))
+            time.sleep(0.01)
+        return np.mean(samples, axis=0)
+    
     order_lock = threading.Lock()
 
     def stopped():
@@ -254,11 +268,30 @@ def interactive_motion_planning(robot_file="franka.yml", scene_file="collision_t
         T_base_tcp = _tool_T(js.squeeze(0))
         grasps, cuboid, bin_pose = detect_grasp_and_cuboid(T_base_tcp, success=success, part=op_row["name"], service=HOSE_SERVICE if hose else "bin-picking")
         if hose and grasps and cuboid is None:
-            # hoses may come without an OBB: use a small cuboid at the best grasp so the part exists in the scene
-            g = grasps[0]
-            cuboid = {**{k: g[k] for k in ("x", "y", "z", "qw", "qx", "qy", "qz")},
-                    "sx": HOSE_FALLBACK_DIMS[0], "sy": HOSE_FALLBACK_DIMS[1], "sz": HOSE_FALLBACK_DIMS[2]}
-            print("[detect] no cuboid for the hose - using a fallback cuboid")
+            # hoses come without an OBB: spawn a bin-sized dummy cuboid centered inside the bin
+            # (with clearance from walls and floor) so cuRobo must lift vertically to clear the bin walls.
+            bp = bq = None
+            if bin_pose is not None:
+                bp = [float(bin_pose[k]) for k in ("x", "y", "z")]
+                bq = [float(bin_pose[k]) for k in ("qw", "qx", "qy", "qz")]
+            else:
+                bf = obstacle_frames.get(box_for(op_row["name"]))
+                if bf is not None:
+                    bp = [float(v) for v in bf.position]
+                    bq = [float(v) for v in bf.wxyz]
+            if bp is not None:
+                wp, wq = compose_pose_wxyz(bp, bq, [0.0, 0.0, HOSE_DUMMY_Z_LOCAL], [1.0, 0.0, 0.0, 0.0])
+                cuboid = {
+                    "x": float(wp[0]), "y": float(wp[1]), "z": float(wp[2]),
+                    "qw": float(wq[0]), "qx": float(wq[1]), "qy": float(wq[2]), "qz": float(wq[3]),
+                    "sx": HOSE_FALLBACK_DIMS[0], "sy": HOSE_FALLBACK_DIMS[1], "sz": HOSE_FALLBACK_DIMS[2],
+                }
+                print(f"[detect] no cuboid for the hose - using bin-fitted dummy cuboid {HOSE_FALLBACK_DIMS}")
+            else:
+                g = grasps[0]
+                cuboid = {**{k: g[k] for k in ("x", "y", "z", "qw", "qx", "qy", "qz")},
+                          "sx": HOSE_FALLBACK_DIMS[0], "sy": HOSE_FALLBACK_DIMS[1], "sz": HOSE_FALLBACK_DIMS[2]}
+                print(f"[detect] no cuboid/bin for the hose - using fallback cuboid {HOSE_FALLBACK_DIMS} at grasp")
         if grasps:
             print(f"[detect] best grasp in base frame: {[round(grasps[0][k], 3) for k in ('x', 'y', 'z')]}")
         return grasps, cuboid, bin_pose
@@ -320,15 +353,41 @@ def interactive_motion_planning(robot_file="franka.yml", scene_file="collision_t
                 planner.scene_collision_checker.update_obstacle_pose(k, new_pose)
                 #print("position and orientation of old assets", new_pose)
 
-    def execute_trajectory(trajectory, last_tstep=None):
+    def execute_trajectory(trajectory, last_tstep=None, force_guard=None, speed_mps=None):
         nonlocal current_state, is_moving
         traj = trajectory.squeeze(0)
         n_steps = traj.position.shape[-2]
         if last_tstep is not None:
             n_steps = int(last_tstep.view(-1)[0].item())
 
+        if speed_mps is not None and speed_mps > 0 and n_steps >= 2:
+            q_all = traj.position[0, :n_steps, :].cpu().numpy()
+            pts = np.array([
+                _tool_T(JointState.from_position(
+                    traj.position[0, k, :].unsqueeze(0), joint_names=traj.joint_names
+                ).squeeze(0))[:3, 3]
+                for k in range(n_steps)
+            ])
+            seg_lens = np.linalg.norm(np.diff(pts, axis=0), axis=1)
+            cum_s = np.concatenate([[0.0], np.cumsum(seg_lens)])
+            total_len = float(cum_s[-1])
+            if total_len > 1e-5:
+                n_out = max(2, int(math.ceil(total_len / (speed_mps * interp_dt))) + 1)
+                s_query = np.linspace(0.0, total_len, n_out)
+                q_resampled = np.column_stack(
+                    [np.interp(s_query, cum_s, q_all[:, d]) for d in range(q_all.shape[1])]
+                )
+                q_tensor = torch.tensor(
+                    q_resampled, device=traj.position.device, dtype=traj.position.dtype
+                ).unsqueeze(0)
+                traj = JointState.from_position(q_tensor, joint_names=traj.joint_names)
+                n_steps = n_out
+
         use_robot = rtde_state["connected"] and rtde_state["control"] is not None
         idx_map = [planner.joint_names.index(j) for j in UR_JOINT_ORDER] if use_robot else None
+        hits = dev_hits = 0
+        max_f = max_dev = 0.0
+        step_dt = interp_dt
 
         for i in range(n_steps):
             if not is_moving or estop_event.is_set():
@@ -346,15 +405,41 @@ def interactive_motion_planning(robot_file="franka.yml", scene_file="collision_t
             update_attached_spheres(waypoint.squeeze(0))
 
             if use_robot:
+                ctl, rcv = rtde_state["control"], rtde_state["receive"]
                 q = traj.position[0, i, :].cpu().numpy()
                 q_ur = [float(q[j]) for j in idx_map]
-                t_start = rtde_state["control"].initPeriod()
-                rtde_state["control"].servoJ(q_ur, 0.5, 0.5, interp_dt, 0.1, 150)
-                rtde_state["control"].waitPeriod(t_start)
+                t0 = time.time()
+                if force_guard is None:
+                    t_start = ctl.initPeriod()
+                    ctl.servoJ(q_ur, 0.5, 0.5, interp_dt, 0.1, 150)
+                    ctl.waitPeriod(t_start)
+                else:
+                    ctl.servoJ(q_ur, 0.5, 0.5, step_dt, 0.1, 150)
+                    deadline = t0 + step_dt
+                    while True:
+                        if i >= FORCE_IGNORE_STEPS:
+                            f = np.array(rcv.getActualTCPForce()[:3]) - force_guard["baseline"]
+                            f_norm = float(np.linalg.norm(f))
+                            f_axis = abs(float(f @ force_guard["dir"]))
+                            dev = float(np.max(np.abs(np.array(rcv.getTargetQ()) - np.array(rcv.getActualQ()))))
+                            max_f, max_dev = max(max_f, f_norm), max(max_dev, dev)
+                            hits = hits + 1 if f_norm > FORCE_THRESHOLD_N else 0
+                            dev_hits = dev_hits + 1 if dev > JOINT_DEVIATION_RAD else 0
+                            if f_norm > FORCE_HARD_LIMIT_N or hits >= FORCE_CONSECUTIVE or dev_hits >= DEV_CONSECUTIVE:
+                                ctl.servoStop(10.0)
+                                contact["hit"] = True
+                                print(f"[force] contact: |F|={f_norm:.1f} N (axis {f_axis:.1f} N), joint dev {dev:.4f} rad - approach stopped")
+                                current_state = get_robot_joint_state(planner)
+                                viser_viz.set_joint_state(current_state.squeeze(0))
+                                return
+                        remaining = deadline - time.time()
+                        if remaining <= 0:
+                            break
+                        time.sleep(min(FORCE_POLL_DT, remaining))
             else:
                 time.sleep(interp_dt)
-                # time.sleep(0.02)
-        
+        if force_guard is not None and use_robot:
+            print(f"[force] approach finished without contact: max force {max_f:.1f} N, max joint dev {max_dev:.4f} rad")
         if use_robot:
             rtde_state["control"].servoStop()
 
@@ -386,6 +471,7 @@ def interactive_motion_planning(robot_file="franka.yml", scene_file="collision_t
             return T_rel
 
         ok = False
+        latched = False
         box_cols = get_part_collision_names(box_name)
         try:
             if not move_to_home():
@@ -399,6 +485,7 @@ def interactive_motion_planning(robot_file="franka.yml", scene_file="collision_t
             if add_or_move_part(box_name, bin_pose, instance_name=box_name) is None:
                 return False
             box_cols = get_part_collision_names(box_name)
+            snap_rack_to_bin(bin_pose)
             update_obstacles()
 
             frame = obstacle_frames.get(box_name)
@@ -427,7 +514,8 @@ def interactive_motion_planning(robot_file="franka.yml", scene_file="collision_t
             hover = edge + HOVER_DIR_WORLD * EDGE_Z_OFFSET    
             sweep_vec = R_box.apply(SWEEP_DIR_WORLD) * SWEEP_LENGTH
             
-            set_part_collision_enabled(box_name, False) # turning off so hand dont collide with box
+            # set_part_collision_enabled(box_name, False) # turning off so hand dont collide with box
+            
             # Approach `hover` along the reverse sweep direction, so the last HOVER_APPROACH_DIST
             # of the motion is a straight line travelling opposite to the sweep.
             sweep_unit = sweep_vec / np.linalg.norm(sweep_vec)
@@ -438,6 +526,7 @@ def interactive_motion_planning(robot_file="franka.yml", scene_file="collision_t
                 return
             if not go_to(edge, tool_quat): # Move up so the box is hooked from the bottom
                 return
+            latched = True
             
             T_rel = attach_box(box_name)
             sweep_dir_tool = R_tool.inv().apply(sweep_vec / np.linalg.norm(sweep_vec))
@@ -446,34 +535,68 @@ def interactive_motion_planning(robot_file="franka.yml", scene_file="collision_t
                 print("Sweep is not along a tool axis - falling back to stepped sweep")
                 n_steps = 2
                 for k in range(1, n_steps + 1):
-                    if not go_to(edge + sweep_vec * k / n_steps, tool_quat, T_rel): # Pulling the box out
+                    if not go_to(edge + sweep_vec * k / n_steps, tool_quat, attach=(box_name, T_rel)): # Pulling the box out
                         return
             else:
-                if not go_to(edge + sweep_vec, tool_quat, T_rel, linear_axis="xyz"[axis_idx]):
+                if not go_to(edge + sweep_vec, tool_quat, attach=(box_name, T_rel), linear_axis="xyz"[axis_idx]):
                     return
                 
             # planner.attachment_manager.detach(link_name="robotiq_hande_link", enable_obstacle_names=box_cols)
             clear_attached_spheres()
             attached_idx = None
             _sync_part_colliders(box_name)
-            # set_part_collision_enabled(box_name, False) # turning off so hand dont collide with box
+            set_part_collision_enabled(box_name, False) # turning off so hand dont collide with box
                                 
             if not go_linear(hover + sweep_vec + UNHOOK_OFFSET, R_tool, tool_quat):
                 return
+            latched = False
                 
             rotate_part_about_axis(box_name, "y", ROTATE_ANGLE_DEG) # Rotate the box about the X axis
+            
+            unhook_pos = hover + sweep_vec + UNHOOK_OFFSET
+            if not go_linear(unhook_pos + sweep_unit * UNHOOK_RETRACT_DIST, R_tool, tool_quat):
+                return
             set_part_collision_enabled(box_name, True)
 
-            unhook_pos = hover + sweep_vec + UNHOOK_OFFSET
-            if not go_linear(unhook_pos + sweep_unit * HOVER_APPROACH_DIST, R_tool, tool_quat):
+            # Move above the pulled bin center and look straight down perpendicular to the bin.
+            bin_frame = obstacle_frames[box_name]
+            bin_center = np.array(bin_frame.position, dtype=float)
+            bw, bx, by, bz = bin_frame.wxyz
+            R_bin_now = R.from_quat([bx, by, bz, bw])
+            bin_up = R_bin_now.apply([0.0, 0.0, 1.0])
+            if bin_up[2] < 0.0:
+                bin_up = -bin_up
+            bin_up /= np.linalg.norm(bin_up)
+
+            z_axis = -bin_up
+            y_axis = sweep_unit - np.dot(sweep_unit, z_axis) * z_axis
+            y_axis /= np.linalg.norm(y_axis)
+            to_base = y_axis if np.dot(y_axis, -bin_center) >= 0.0 else -y_axis
+            view_pos = bin_center + bin_up * BIN_VIEW_Z_OFFSET + to_base * BIN_VIEW_BACK_OFFSET
+            x_axis = np.cross(y_axis, z_axis)
+            x_axis /= np.linalg.norm(x_axis)
+            R_view = R.from_matrix(np.column_stack([x_axis, y_axis, z_axis]))
+            if BIN_VIEW_ROLL_DEG != 0.0:
+                R_view = R_view * R.from_euler("z", BIN_VIEW_ROLL_DEG, degrees=True)
+            qx, qy, qz, qw = R_view.as_quat()
+            view_quat = [qw, qx, qy, qz]
+
+            if not go_to(view_pos, view_quat):
+                print(f"[pull_bin] could not reach bin viewing pose for {box_name}")
                 return
-            
             ok = True
         except Exception as e:
             print(f"[pull_bin] {box_name} failed: {e}")
         finally:
-            if is_moving and not move_to_home():
-                print("Could not reach home")
+            if not ok and is_moving:
+                if latched:
+                    clear_attached_spheres()
+                    attached_idx = None
+                    rotate_flange_deg(UNHOOK_FLANGE_ROT_DEG)
+                if not move_to_home():
+                    print("Could not reach home")
+                if latched:
+                    set_part_collision_enabled(box_name, True)
         return ok and is_moving
 #endregion
 
@@ -484,6 +607,8 @@ def interactive_motion_planning(robot_file="franka.yml", scene_file="collision_t
             return
         is_moving = True
         try:
+            order_home_override["pulled_ok"] = False
+            order_home_override["joints"] = None
             if not move_to_home():                 # stay at home when nothing needs pulling
                 print("Could not reach home")
                 return
@@ -497,6 +622,7 @@ def interactive_motion_planning(robot_file="franka.yml", scene_file="collision_t
                     print(f"Stopping: {box} was not pulled")
                     return
                 pulled_boxes.add(box)
+            order_home_override["pulled_ok"] = True
             print("All boxes for the order are pulled")
         finally:
             is_moving = False
@@ -573,10 +699,21 @@ def interactive_motion_planning(robot_file="franka.yml", scene_file="collision_t
                 ok = move_to_joints(pre_js) if pre_js is not None else go_to(pre_pos, tool_quat)
 
                 # 2) linear approach along tool Z
+                contact_hit = False
                 if ok:
+                    fg = None
                     if robot_toggle.value:
                         rtde_state["gripper"].move_and_wait_for_pos(0, 255, 255)   # open
-                    ok = go_linear(g_pos, R_tool, tool_quat)
+                        time.sleep(0.3)                                             # let the arm settle
+                        try:
+                            rtde_state["control"].zeroFtSensor()
+                            time.sleep(0.2)
+                        except Exception as e:
+                            print(f"[force] zeroFtSensor failed (using baseline only): {e}")
+                        fg = {"baseline": read_force_baseline(), "dir": tool_z}
+                    contact["hit"] = False
+                    ok = go_linear(g_pos, R_tool, tool_quat, force_guard=fg, speed_mps=APPROACH_SPEED_MPS)
+                    contact_hit = contact["hit"]
 
                 if ok:
                     print(f"[grasp] candidate {rank}/{len(grasps)} is reachable")
@@ -595,61 +732,108 @@ def interactive_motion_planning(robot_file="franka.yml", scene_file="collision_t
                 print(f"All {len(grasps)} grasp candidate(s) failed for operation {oid}")
                 return "pick_failed"
 
-            # 3) close and verify BEFORE retracting
-            if robot_toggle.value and not close_gripper_and_check():
-                rtde_state["gripper"].move_and_wait_for_pos(0, 255, 255)
-                go_linear(pre_pos, R_tool, tool_quat)
-                remove_part(part); return "grasp_failed"
+            # 3) close the gripper (grasp verification happens right after lifting)
+            if robot_toggle.value:
+                rtde_state["gripper"].move_and_wait_for_pos(255, 255, 255)
+
+            def attach_part_spheres(part_name, cols):
+                nonlocal current_state, attached_idx
+                if rtde_state["connected"]:
+                    current_state = get_robot_joint_state(planner)
+                js_now = planner.kinematics.get_active_js(current_state.clone())
+                T_end_in_link = np.eye(4)
+                T_end_in_link[2, 3] = 0.142
+                T_link = _tool_T(current_state.squeeze(0)) @ np.linalg.inv(T_end_in_link)
+                link_cuboids = _part_link_cuboids(part_name, T_link)
+                _, mask_before = _active_mask(current_state)
+                planner.attachment_manager.attach(
+                    js_now, link_cuboids, num_spheres=30,
+                    link_name="robotiq_hande_link",
+                    sphere_fit_type=SphereFitType.VOXEL,
+                    disable_obstacle_names=cols,
+                )
+                s, mask_after = _active_mask(current_state)
+                attached_idx = np.where(mask_after & ~mask_before)[0]
+                clear_attached_spheres()
+                for i in attached_idx:
+                    x, y, z, r = s[i]
+                    attached_handles[i] = server.scene.add_icosphere(
+                        f"/debug/attached/{i}", radius=float(r), color=(255, 0, 0),
+                        position=(float(x), float(y), float(z)), opacity=0.4)
+
+            def detach_part_spheres(cols):
+                nonlocal attached_idx
+                planner.attachment_manager.detach(link_name="robotiq_hande_link", enable_obstacle_names=cols)
+                clear_attached_spheres()
+                attached_idx = None
 
             # ---- attach: part becomes spheres on the gripper link ----
             frame = obstacle_frames[part]
+            if contact_hit and not hose:
+                # we stopped short of the planned grasp pose: re-anchor the part to where the tool really is
+                # (for hoses the dummy cuboid is already centered safely inside the bin cavity)
+                T_now = _tool_T(current_state.squeeze(0))
+                q = R.from_matrix(T_now[:3, :3]).as_quat()
+                frame = obstacle_frames[part]
+                frame.position = tuple(T_now[:3, 3])
+                frame.wxyz = (q[3], q[0], q[1], q[2])
+                _sync_part_colliders(part)
+            
+            if rtde_state["connected"]:
+                current_state = get_robot_joint_state(planner)
             T_rel = np.linalg.inv(_tool_T(current_state.squeeze(0))) @ _T(np.array(frame.position), np.array(frame.wxyz))
-            if not go_linear(lift_pos, R_tool, tool_quat, attach=(part, T_rel)):
+            if hose:
+                # Attach the large bin-fitted dummy cuboid BEFORE planning to home so cuRobo
+                # must extract the gripper + cuboid vertically out of the bin to avoid bin walls.
+                attach_part_spheres(part, part_cols)
+                lift_ok = move_to_joints(home_joints_for(op["name"]), attach=(part, T_rel))
+                detach_part_spheres(part_cols)
+                set_part_collision_enabled(part, False)
+            else:
+                lift_ok = move_to_joints(home_joints_for(op["name"]), attach=(part, T_rel))
+            if not lift_ok:
+                if stopped():
+                    remove_part(part); return "aborted"
                 remove_part(part); return "pick_failed"
 
-            if wait_s > 0:
-                print(f"[hose] holding at the lifted pose for {wait_s:.0f} s")
-                t_end = time.time() + wait_s
-                while time.time() < t_end:
-                    if stopped():
-                        return "aborted"
-                    time.sleep(0.1)
-            # def plan_to_pose(start_js, pos, quat_wxyz):
-            #     goal = Pose.from_numpy(np.array(pos, dtype=float), np.array(quat_wxyz, dtype=float))
-            #     return planner.plan_pose(
-            #         GoalToolPose.from_poses({planner.tool_frames[0]: goal}, num_goalset=1),
-            #         planner.kinematics.get_active_js(start_js.clone()),
-            #     )
+            # 4) verify grasp right after returning to home
+            if robot_toggle.value and not is_gripper_holding():
+                rtde_state["gripper"].move_and_wait_for_pos(0, 255, 255)
+                remove_part(part); return "grasp_failed"
+
+            if hose:
+                if not set_wrist3_deg(HOSE_WRIST3_TARGET_DEG, attach=(part, T_rel)):
+                    return "aborted"
+                if rtde_state["connected"]:
+                    current_state = get_robot_joint_state(planner)
+                T_base_tcp = _tool_T(current_state.squeeze(0))
+                hose_accepted = False
+                hose_cuboids = []
+                try:
+                    hose_accepted, hose_cuboids, _ = get_hose_cuboids(T_base_tcp)
+                except Exception as e:
+                    print(f"[hose] get_hose_cuboids failed: {e}")
+
+                if not hose_accepted:
+                    print(f"[hose] grasp not accepted - dropping {part} back into the bin from current position")
+                    if robot_toggle.value:
+                        rtde_state["gripper"].move_and_wait_for_pos(0, 255, 255)
+                    remove_part(part)
+                    return "grasp_failed"
+
+                if hose_cuboids:
+                    replace_part_with_cuboids(part, hose_cuboids, T_base_tcp)
+                    part_cols = get_part_collision_names(part)
+                    T_rel = np.eye(4)
+                    print(f"[hose] spawned {len(hose_cuboids)} hose cuboid(s) attached to TCP")
 
             if not is_moving:
                 return "place_failed"
             if stopped():
                 return "aborted"
 
-            # ---- 2) attach the part to the gripper link at the lifted pose ----
-            if rtde_state["connected"]:
-                current_state = get_robot_joint_state(planner)
-            grasp_js = planner.kinematics.get_active_js(current_state.clone())
-
-            T_end_in_link = np.eye(4)
-            T_end_in_link[2, 3] = 0.142
-            T_link = _tool_T(current_state.squeeze(0)) @ np.linalg.inv(T_end_in_link)
-            link_cuboids = _part_link_cuboids(part, T_link)      # uses the frame's current (lifted) pose
-
-            _, mask_before = _active_mask(current_state)
-
-            planner.attachment_manager.attach(grasp_js, link_cuboids, num_spheres=30,
-                                              link_name="robotiq_hande_link", disable_obstacle_names=part_cols)
-
-            s, mask_after = _active_mask(current_state)
-            attached_idx = np.where(mask_after & ~mask_before)[0]
-
-            clear_attached_spheres()
-            for i in attached_idx:
-                x, y, z, r = s[i]
-                attached_handles[i] = server.scene.add_icosphere(
-                    f"/debug/attached/{i}", radius=float(r), color=(255, 0, 0),
-                    position=(float(x), float(y), float(z)), opacity=0.4)
+            # ---- 2) attach the part to the gripper link at the lifted/home pose ----
+            attach_part_spheres(part, part_cols)
 
             # ---- 3) plan the place from the current (post-lift) state, with the part attached ----
             def give_up_place():
@@ -693,19 +877,12 @@ def interactive_motion_planning(robot_file="franka.yml", scene_file="collision_t
                 give_up_place()
                 return drop_back_in_bin()
 
-            # ---- 3+4) carry the part to the drop joints ----
+            # ---- 3+4) carry the part from home to the drop joints ----
             if not move_to_joints(q_drop, attach=(part, T_rel)):
                 if stopped():
                     return "aborted"
-                print(f"Place failed for {part} - retreating home with the part and retrying")
-                if not move_to_joints(home_joints_for(op["name"]), attach=(part, T_rel)):
-                    print(f"Could not reach home with {part} attached")
-                    return drop_back_in_bin()
-                if stopped():
-                    return "aborted"
-                if not move_to_joints(q_drop, attach=(part, T_rel)):
-                    print(f"Place failed again from home for {part}")
-                    return drop_back_in_bin()
+                print(f"Place failed from home for {part}")
+                return drop_back_in_bin()
                 
             if stopped():
                 return "aborted"
@@ -720,14 +897,24 @@ def interactive_motion_planning(robot_file="franka.yml", scene_file="collision_t
             return "done"
         
         def plan_grasp_and_execute():
-            nonlocal is_moving
+            nonlocal is_moving, current_state
             if not order_active():
                 print("No active order - place an order first")
                 return
             
             is_moving = True
-            try:                
+            try:
+                if order_home_override["pulled_ok"] and order_home_override["joints"] is None:
+                    if rtde_state["connected"]:
+                        current_state = get_robot_joint_state(planner)
+                    q_cur = current_state.position.squeeze(0).cpu().numpy()
+                    order_home_override["joints"] = [
+                        float(q_cur[planner.joint_names.index(j)]) for j in UR_JOINT_ORDER
+                    ] + [0.0]
+                    print(f"[home] using current post-pull pose as home for this order: "
+                          f"{[round(math.degrees(v), 1) for v in order_home_override['joints'][:6]]} deg")
                 n_placed = 0
+                last_part_name = next(iter(order_ordered), None)
                 grasp_attempts = {}          # object_id -> failed grasps so far
                 MAX_GRASP_RETRIES = 2
                 last_pick_ok = True     # result of the previous pick, sent to the vision service
@@ -736,6 +923,7 @@ def interactive_motion_planning(robot_file="franka.yml", scene_file="collision_t
                     if op is None:
                         print("Operation list exhausted")
                         break
+                    last_part_name = op["name"]
 
                     # 1) go where the camera can see the bin
                     if not move_to_home(op["name"]):
@@ -758,7 +946,7 @@ def interactive_motion_planning(robot_file="franka.yml", scene_file="collision_t
                         print(f"[detect] no {op['name']} found (attempt {attempt}/{DETECT_RETRIES})")
 
                     # 2b) snap the bin to the detected bin center (skipped if none was reported)
-                    if bin_pose is not None and not hose:
+                    if bin_pose is not None:
                         bin_name = box_for(op["name"])
                         if add_or_move_part(bin_name, bin_pose, instance_name=bin_name) is not None:
                             update_obstacles()
@@ -812,6 +1000,10 @@ def interactive_motion_planning(robot_file="franka.yml", scene_file="collision_t
                 print(f"Finished: {n_placed} part(s) placed")
                 print("Order complete" if not order_active()
                       else "Order NOT complete - see the Order panel")
+                if not stopped():
+                    update_obstacles()
+                    if not move_to_home(last_part_name):
+                        print("Could not reach home")
             finally:
                 is_moving = False
         start_worker(plan_grasp_and_execute)
@@ -852,6 +1044,32 @@ def interactive_motion_planning(robot_file="franka.yml", scene_file="collision_t
         j = [float(row[f"J{i}"]) for i in range(1, 8)]
         return [math.radians(v) for v in j[:6]] + [j[6]]   # J1-J6 in degrees, J7 (gripper) as is
 
+    def _log_plan_failure(label, result):
+        """Print concise diagnostic details from a failed cuRobo solver result."""
+        if result is None:
+            print(f"[plan] {label}: result is None")
+            return
+        parts = []
+        status = getattr(result, "status", None)
+        if status:
+            parts.append(f"status={status}")
+        metrics = getattr(result, "metrics", None) or getattr(result, "interpolated_metrics", None)
+        if metrics is not None:
+            cac = getattr(metrics, "costs_and_constraints", None)
+            if cac is not None:
+                names = getattr(cac, "names", None) or []
+                vals = getattr(cac, "values", None)
+                if vals is not None:
+                    for name, v in zip(names, vals):
+                        try:
+                            mx = float(v.max().item())
+                            if mx > 1e-4:
+                                parts.append(f"{name}={mx:.4f}")
+                        except Exception:
+                            pass
+        detail = ", ".join(parts) if parts else "no constraint details"
+        print(f"[plan] {label} failed ({detail})")
+
     def move_to_joints(q_ur, tol=0.02, attach=None):
         """Collision-free joint-space move to q_ur (UR order, radians, + gripper value).
         attach = (part_name, T_rel) makes the part follow the gripper. Returns True on success."""
@@ -867,9 +1085,10 @@ def interactive_motion_planning(robot_file="franka.yml", scene_file="collision_t
         result = planner.plan_cspace(
             planner.kinematics.get_active_js(target_js.clone()),
             planner.kinematics.get_active_js(current_state.clone()),
+            max_attempts=10,
         )
         if result is None or result.success is None or not result.success.any():
-            print("Planning to joint target failed")
+            _log_plan_failure("move_to_joints", result)
             return False
 
         if attach is None:
@@ -901,7 +1120,7 @@ def interactive_motion_planning(robot_file="franka.yml", scene_file="collision_t
         _execute_attached(result.interpolated_trajectory, result.interpolated_last_tstep, *attach)
         return is_moving
 
-    def go_to(pos, quat_wxyz, attach=None, linear_axis=None):
+    def go_to(pos, quat_wxyz, attach=None, linear_axis=None, force_guard=None, speed_mps=None):
         """Plan a move of the tool to `pos` and execute it.
         linear_axis ("x"/"y"/"z", in the goal's tool frame) makes the path a straight line."""
         """attach = (part_name, T_rel) or None"""
@@ -918,6 +1137,7 @@ def interactive_motion_planning(robot_file="franka.yml", scene_file="collision_t
             res = planner.plan_pose(
                 GoalToolPose.from_poses({frame: goal}, num_goalset=1),
                 planner.kinematics.get_active_js(current_state.clone()),
+                enable_graph_attempt=3,
             )
         finally:
             if linear_axis is not None:
@@ -927,12 +1147,13 @@ def interactive_motion_planning(robot_file="franka.yml", scene_file="collision_t
             print(f"Planning failed for waypoint {np.round(pos, 3)}")
             return False
         if attach is None:
-            execute_trajectory(res.interpolated_trajectory, res.interpolated_last_tstep)
+            execute_trajectory(res.interpolated_trajectory, res.interpolated_last_tstep,
+                               force_guard=force_guard, speed_mps=speed_mps)
         else:
             _execute_attached(res.interpolated_trajectory, res.interpolated_last_tstep, *attach)
         return is_moving
 
-    def go_linear(target, R_tool, tool_quat, attach=None, fallback_steps=3):
+    def go_linear(target, R_tool, tool_quat, attach=None, fallback_steps=3, force_guard=None, speed_mps=None):
         """Straight-line move from the current tool position to `target`.
         Uses linear_motion if the direction is along a tool axis, otherwise small steps."""
         start = _tool_T(current_state.squeeze(0))[:3, 3]
@@ -944,11 +1165,15 @@ def interactive_motion_planning(robot_file="franka.yml", scene_file="collision_t
         idx = int(np.argmax(np.abs(d_tool)))
         # print("[linear] direction in tool frame:", np.round(d_tool, 2))
         if abs(d_tool[idx]) >= 0.95:
-            return go_to(target, tool_quat, attach, linear_axis="xyz"[idx])
+            return go_to(target, tool_quat, attach, linear_axis="xyz"[idx],
+                         force_guard=force_guard, speed_mps=speed_mps)
         print("[linear] not along a tool axis - using stepped move")
         for k in range(1, fallback_steps + 1):
-            if not go_to(start + d * k / fallback_steps, tool_quat, attach):
+            if not go_to(start + d * k / fallback_steps, tool_quat, attach,
+                         force_guard=force_guard, speed_mps=speed_mps):
                 return False
+            if contact["hit"]:
+                return True
         return True
     
     def set_part_collision_enabled(part_name, enabled):
@@ -968,6 +1193,101 @@ def interactive_motion_planning(robot_file="franka.yml", scene_file="collision_t
         q_tensor = torch.tensor([reordered], device="cuda", dtype=torch.float32)
         return JointState.from_position(q_tensor, joint_names=planner.joint_names)
 
+    def rotate_flange_deg(angle_deg=90.0, duration_s=1.0):
+        """Rotate ONLY the robot flange (wrist_3_joint) by angle_deg in place."""
+        nonlocal current_state
+        if rtde_state["connected"]:
+            current_state = get_robot_joint_state(planner)
+
+        q0 = current_state.position.squeeze(0).cpu().numpy().copy()
+        w3_idx = planner.joint_names.index("wrist_3_joint")
+        delta = math.radians(angle_deg)
+        if abs(q0[w3_idx] + delta) > 2.0 * math.pi - 0.05:
+            delta = -delta
+        q1 = q0.copy()
+        q1[w3_idx] = q0[w3_idx] + delta
+
+        n_steps = max(2, int(round(duration_s / interp_dt)))
+        use_robot = rtde_state["connected"] and rtde_state["control"] is not None
+        idx_map = [planner.joint_names.index(j) for j in UR_JOINT_ORDER] if use_robot else None
+
+        print(f"[unhook] rotating flange (wrist_3_joint) by {math.degrees(delta):.1f} deg to unhook")
+        for i in range(1, n_steps + 1):
+            if not is_moving or estop_event.is_set():
+                if use_robot:
+                    rtde_state["control"].servoStop()
+                return False
+            qi = q0 + (i / n_steps) * (q1 - q0)
+            wp = JointState.from_position(
+                torch.tensor([qi], device="cuda", dtype=torch.float32),
+                joint_names=planner.joint_names,
+            )
+            viser_viz.set_joint_state(wp.squeeze(0))
+            if use_robot:
+                ctl = rtde_state["control"]
+                t_start = ctl.initPeriod()
+                ctl.servoJ([float(qi[j]) for j in idx_map], 0.5, 0.5, interp_dt, 0.1, 150)
+                ctl.waitPeriod(t_start)
+            else:
+                time.sleep(interp_dt)
+            current_state = wp
+
+        if use_robot:
+            rtde_state["control"].servoStop()
+        return True
+
+    def set_wrist3_deg(target_deg, attach=None, max_vel_rad_s=1.5):
+        """Turn ONLY wrist_3_joint smoothly to an absolute target angle (degrees)."""
+        nonlocal current_state
+        if rtde_state["connected"]:
+            current_state = get_robot_joint_state(planner)
+
+        q0 = current_state.position.squeeze(0).cpu().numpy().copy()
+        w3_idx = planner.joint_names.index("wrist_3_joint")
+        target_rad = math.radians(target_deg)
+        delta = target_rad - float(q0[w3_idx])
+        if abs(delta) < 1e-3:
+            return True
+
+        q1 = q0.copy()
+        q1[w3_idx] = target_rad
+        duration_s = max(0.3, abs(delta) / max_vel_rad_s)
+        n_steps = max(2, int(round(duration_s / interp_dt)))
+        use_robot = rtde_state["connected"] and rtde_state["control"] is not None
+        idx_map = [planner.joint_names.index(j) for j in UR_JOINT_ORDER] if use_robot else None
+
+        print(f"[hose] turning wrist_3_joint from {math.degrees(q0[w3_idx]):.1f} deg to {target_deg:.1f} deg")
+        for i in range(1, n_steps + 1):
+            if not is_moving or estop_event.is_set():
+                if use_robot:
+                    rtde_state["control"].servoStop()
+                return False
+            qi = q0 + (i / n_steps) * (q1 - q0)
+            wp = JointState.from_position(
+                torch.tensor([qi], device="cuda", dtype=torch.float32),
+                joint_names=planner.joint_names,
+            )
+            viser_viz.set_joint_state(wp.squeeze(0))
+            if use_robot:
+                ctl = rtde_state["control"]
+                t_start = ctl.initPeriod()
+                ctl.servoJ([float(qi[j]) for j in idx_map], 0.5, 0.5, interp_dt, 0.1, 150)
+                ctl.waitPeriod(t_start)
+            else:
+                time.sleep(interp_dt)
+            if attach is not None:
+                attach_name, T_rel_part = attach
+                T_new = _tool_T(wp.squeeze(0)) @ T_rel_part
+                q = R.from_matrix(T_new[:3, :3]).as_quat()
+                f = obstacle_frames[attach_name]
+                f.position = tuple(T_new[:3, 3])
+                f.wxyz = (q[3], q[0], q[1], q[2])
+            current_state = wp
+
+        if use_robot:
+            rtde_state["control"].servoStop()
+        return True
+
     def move_to_home(name=None):
         """Plan and execute a collision-free move to a named home position. Returns True on success.
         name=None -> the one chosen by the current order."""
@@ -985,10 +1305,29 @@ def interactive_motion_planning(robot_file="franka.yml", scene_file="collision_t
             return True
 
         goal_js = planner.kinematics.get_active_js(home_js.clone())
-        result = planner.plan_cspace(goal_js, planner.kinematics.get_active_js(current_state.clone()))
+        result = planner.plan_cspace(
+            goal_js,
+            planner.kinematics.get_active_js(current_state.clone()),
+            max_attempts=10,
+        )
         if result is None or result.success is None or not result.success.any():
-            print("Planning to home failed")
-            return False
+            _log_plan_failure(f"move_to_home({name})", result)
+            # Fallback: lift straight up clear of the bin/rack and retry going home
+            T_cur = _tool_T(current_state.squeeze(0))
+            retreat_pos = T_cur[:3, 3] + np.array([0.0, 0.0, 0.25])
+            qx, qy, qz, qw = R.from_matrix(T_cur[:3, :3]).as_quat()
+            print("[home] trying upward retreat (+0.25 m) before retrying home...")
+            if go_to(retreat_pos, [qw, qx, qy, qz]):
+                if rtde_state["connected"]:
+                    current_state = get_robot_joint_state(planner)
+                result = planner.plan_cspace(
+                    goal_js,
+                    planner.kinematics.get_active_js(current_state.clone()),
+                    max_attempts=10,
+                )
+            if result is None or result.success is None or not result.success.any():
+                _log_plan_failure(f"move_to_home({name}) after retreat", result)
+                return False
 
         execute_trajectory(result.interpolated_trajectory, result.interpolated_last_tstep)
         time.sleep(VISION_SETTLE_S)
@@ -996,6 +1335,8 @@ def interactive_motion_planning(robot_file="franka.yml", scene_file="collision_t
 
     def home_joints_for(name):
         """Joints (radians, UR order + gripper) from the home_positions table, or HOME_JOINTS_UR if missing."""
+        if order_home_override["joints"] is not None and not (isinstance(name, str) and name.endswith("_bin_pull")):
+            return order_home_override["joints"]
         if name is None:
             return HOME_JOINTS_UR
         try:
@@ -1075,6 +1416,32 @@ def interactive_motion_planning(robot_file="franka.yml", scene_file="collision_t
             wp, wq = compose_pose_wxyz(frame.position, frame.wxyz, c["local_pos"], c["local_quat"])
             planner.scene_collision_checker.update_obstacle_pose(c["name"], Pose.from_list(list(wp) + list(wq)))
         old_obstacle_poses[part_name] = Pose.from_numpy(frame.position, frame.wxyz)
+
+    def snap_rack_to_bin(bin_pose, rack_name="rack_a"):
+        """Move rack_a to the detected bin's (x, y) and RACK_A_Z, copy the bin's Z rotation,
+        and sync all colliders and visuals for collision avoidance."""
+        if rack_name not in movable_parts or rack_name not in obstacle_frames:
+            print(f"[rack] '{rack_name}' not in scene yet - skipping snap")
+            return
+        frame = obstacle_frames[rack_name]
+        frame.position = (float(bin_pose["x"]), float(bin_pose["y"]), float(RACK_A_Z))
+        R_bin = R.from_quat([bin_pose["qx"], bin_pose["qy"], bin_pose["qz"], bin_pose["qw"]])
+        bin_yaw = R_bin.as_euler("xyz", degrees=False)[2]
+        w, x, y, z = frame.wxyz
+        rack_euler = R.from_quat([x, y, z, w]).as_euler("xyz", degrees=False)
+        rack_euler[2] = bin_yaw
+        qx, qy, qz, qw = R.from_euler("xyz", rack_euler, degrees=False).as_quat()
+        frame.wxyz = (float(qw), float(qx), float(qy), float(qz))
+        _sync_part_colliders(rack_name)
+        record = movable_parts[rack_name]
+        if record.get("mesh") is not None:
+            m = record["mesh"]
+            wp, wq = compose_pose_wxyz(frame.position, frame.wxyz, m["local_pos"], m["local_quat"])
+            m["handle"].position = np.array(wp)
+            m["handle"].wxyz = np.array(wq)
+        for c in record["collision"]:
+            planner.scene_collision_checker.enable_obstacle(c["name"], enable=True)
+        print(f"[rack] {rack_name} snapped to ({bin_pose['x']:.3f}, {bin_pose['y']:.3f}, {RACK_A_Z:.3f}), yaw={math.degrees(bin_yaw):.1f} deg")
 
     def rotate_part_about_axis(part_name, axis, angle_deg):
         """Rotate a part about an axis. The frame pose drives the debug
@@ -1251,7 +1618,7 @@ def interactive_motion_planning(robot_file="franka.yml", scene_file="collision_t
             
     def add_static_parts():
         # STATIC_PARTS = ["rack_a", "box_a", "box_b", "drop_zone", "Liu_frame"]
-        STATIC_PARTS = ["drop_zone"]
+        STATIC_PARTS = ["rack_a", "drop_zone"]
         for a in t.select("Assets_library", where={"name": STATIC_PARTS}, order_by="name"):
             if a["name"] in movable_parts:      # already loaded, don't duplicate
                 continue
@@ -1310,6 +1677,50 @@ def interactive_motion_planning(robot_file="franka.yml", scene_file="collision_t
         movable_parts[name] = {"collision": [col_info], "mesh": None}
         return name
 
+    def replace_part_with_cuboids(part_name, cuboids, T_base_tcp):
+        """Replace `part_name` with one or more base-frame cuboids anchored to T_base_tcp."""
+        remove_part(part_name)
+        tcp_pos = [float(v) for v in T_base_tcp[:3, 3]]
+        qx, qy, qz, qw = R.from_matrix(T_base_tcp[:3, :3]).as_quat()
+        tcp_quat = [float(qw), float(qx), float(qy), float(qz)]
+
+        control_frame = viser_viz.add_control_frame(f"/{part_name}", Pose.from_list(tcp_pos + tcp_quat))
+        obstacle_frames[part_name] = control_frame
+        old_obstacle_poses[part_name] = Pose.from_numpy(control_frame.position, control_frame.wxyz)
+
+        T_tcp_inv = np.linalg.inv(T_base_tcp)
+        col_list = []
+        for i, c in enumerate(cuboids):
+            c_pos = np.array([c["x"], c["y"], c["z"]], dtype=float)
+            c_quat = [float(c["qw"]), float(c["qx"]), float(c["qy"]), float(c["qz"])]
+            dims = [float(c["sx"]), float(c["sy"]), float(c["sz"])]
+
+            T_local = T_tcp_inv @ _T(c_pos, np.array(c_quat))
+            lqx, lqy, lqz, lqw = R.from_matrix(T_local[:3, :3]).as_quat()
+            local_pos = [float(v) for v in T_local[:3, 3]]
+            local_quat = [float(lqw), float(lqx), float(lqy), float(lqz)]
+
+            obstacle_name = f"{part_name}_hose_{i}"
+            world_pose = [float(v) for v in c_pos] + c_quat
+            if planner.scene_collision_checker.check_obstacle_exists(obstacle_name):
+                planner.scene_collision_checker.update_obstacle_pose(obstacle_name, Pose.from_list(world_pose))
+                planner.scene_collision_checker.enable_obstacle(obstacle_name, enable=True)
+            else:
+                planner.scene_collision_checker.data.add_obstacle(
+                    Cuboid(name=obstacle_name, pose=world_pose, dims=dims))
+
+            col_info = {
+                "name": obstacle_name, "kind": "box", "dims": dims,
+                "local_pos": local_pos, "local_quat": local_quat,
+                "world_pos": [float(v) for v in c_pos], "world_quat": c_quat,
+            }
+            col_info["debug_handle"] = server.scene.add_mesh_trimesh(
+                f"/{part_name}/hose_{i}", trimesh.creation.box(extents=dims),
+                position=np.array(local_pos), wxyz=np.array(local_quat))
+            col_list.append(col_info)
+
+        movable_parts[part_name] = {"collision": col_list, "mesh": None}
+
     def add_or_move_part(asset_name, pose, instance_name=None):
             """Create the part from Assets_library at `pose` (dict with x,y,z,qw,qx,qy,qz).
             If it already exists, move it to the new pose. Returns the instance name or None."""
@@ -1339,11 +1750,13 @@ def interactive_motion_planning(robot_file="franka.yml", scene_file="collision_t
             return
         add_static_parts()
 
-    def close_gripper_and_check():
-        """Close the gripper fully; return True if an object stopped it (something is held)."""
-        pos, status = rtde_state["gripper"].move_and_wait_for_pos(255, 255, 255)
+    def is_gripper_holding():
+        """Read live gripper status/position; return True if an object is still held."""
+        g = rtde_state["gripper"]
+        pos = g._get_var(g.POS)
+        status = robotiq_gripper.RobotiqGripper.ObjectStatus(g._get_var(g.OBJ))
         holding = status == robotiq_gripper.RobotiqGripper.ObjectStatus.STOPPED_INNER_OBJECT
-        print(f"[gripper] position={pos}, status={status.name} -> {'holding object' if holding else 'EMPTY'}")
+        print(f"[gripper] post-lift check: position={pos}, status={status.name} -> {'holding object' if holding else 'EMPTY'}")
         return holding
 
     def remove_part(part_name):
@@ -1493,6 +1906,8 @@ def interactive_motion_planning(robot_file="franka.yml", scene_file="collision_t
         with order_lock:
             order_remaining.clear()
             order_ordered.clear()
+        order_home_override["pulled_ok"] = False
+        order_home_override["joints"] = None
         for w in order_inputs.values():
             w.value = 0
         _render_order()
@@ -1523,6 +1938,8 @@ def interactive_motion_planning(robot_file="franka.yml", scene_file="collision_t
         with order_lock:
             order_ordered.clear(); order_remaining.clear()
             order_ordered.update(new_order); order_remaining.update(new_order)
+        order_home_override["pulled_ok"] = False
+        order_home_override["joints"] = None
         for w in order_inputs.values():
             w.value = 0
         print(f"Order placed: {object_id - 1} operation(s) written to the vision table")

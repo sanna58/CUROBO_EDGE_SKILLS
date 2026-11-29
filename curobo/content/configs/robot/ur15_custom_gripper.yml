@@ -488,6 +488,26 @@ kinematics:
       - 0.045
       radius: 0.0020000000949949026
     - center:
+      - 0.025
+      - 0.0
+      - -0.045
+      radius: 0.04
+    - center:
+      - 0.025
+      - 0.05
+      - -0.105
+      radius: 0.01
+    - center:
+      - 0.065
+      - 0.05
+      - -0.105
+      radius: 0.01
+    - center:
+      - -0.025
+      - 0.05
+      - -0.105
+      radius: 0.01
+    - center:
       - 0.029162345454096794
       - 0.017234399914741516
       - -0.0003452228556852788
@@ -944,16 +964,16 @@ kinematics:
   mesh_link_names: *id001
   self_collision_buffer:
     base_link_inertia: 0.0
-    forearm_link: 0.0
-    robotiq_hande_coupler: 0.0
+    forearm_link: 0.015
+    robotiq_hande_coupler: 0.015
     robotiq_hande_left_finger: 0.0
     robotiq_hande_link: 0.0
     robotiq_hande_right_finger: 0.0
     shoulder_link: 0.0
-    upper_arm_link: 0.0
+    upper_arm_link: 0.015
     wrist_1_link: 0.0
     wrist_2_link: 0.0
-    wrist_3_link: 0.0
+    wrist_3_link: 0.015
   self_collision_ignore:
     base:
     - base_link
