@@ -72,7 +72,6 @@ Always try --dry-run first when trying a new pose range.
 
 import argparse
 import datetime
-import json
 import os
 import subprocess
 import sys

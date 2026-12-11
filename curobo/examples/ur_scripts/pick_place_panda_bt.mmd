@@ -1,0 +1,117 @@
+flowchart TD
+    %% =========================================================
+    %% Styles
+    %% =========================================================
+    classDef seq fill:#dbeafe,stroke:#2563eb,stroke-width:2px,color:#1e3a8a
+    classDef sel fill:#fef3c7,stroke:#d97706,stroke-width:2px,color:#78350f
+    classDef dec fill:#f3e8ff,stroke:#9333ea,stroke-width:2px,color:#581c87
+    classDef cond fill:#ccfbf1,stroke:#0d9488,stroke-width:1.5px,color:#134e4a
+    classDef act fill:#f1f5f9,stroke:#475569,stroke-width:1.5px,color:#0f172a
+
+    %% =========================================================
+    %% Top-Level Entry Points (pick_place_panda.py)
+    %% =========================================================
+    GUI["Viser GUI (pick_place_panda.py)"]:::act
+    GUI -->|Pull Bin| PB_ROOT
+    GUI -->|Grasp / Hose Picking| PP_ROOT
+
+    %% =========================================================
+    %% 1. Bin Pulling Tree (PullBinsOrder)
+    %% =========================================================
+    subgraph PULL_TREE["1. Bin Pulling (PullBinsOrder - bin_pull_planner + cuRobo)"]
+        PB_ROOT["Sequence: PullBinsOrder"]:::seq
+        PB_ROOT --> PB_RHO["ResetPullHomeOverride"]:::act
+        PB_ROOT --> PB_IGH["Selector: InitialGoHome"]:::sel
+        PB_ROOT --> PB_LOOP{{"RepeatUntil: PullAllBins"}}:::dec
+        PB_ROOT --> PB_MBOK["MarkBinsPulledOk"]:::act
+
+        PB_IGH --> PB_GHS["MoveToHome (bin_pull_planner)"]:::act
+        PB_IGH --> PB_LSHF["LogStartHomeFailed (FAIL)"]:::act
+
+        PB_LOOP --> PB_BLS["Selector: BinLoopStep"]:::sel
+        PB_BLS --> PB_ABP(["AllBinsPulled?"]):::cond
+        PB_BLS --> PB_POB["Sequence: PullOneBin"]:::seq
+
+        PB_POB --> PB_SNB["SelectNextBin"]:::act
+        PB_POB --> PB_PBOS["Selector: PullBinOrStop"]:::sel
+        PB_POB --> PB_MBP["MarkBinPulled"]:::act
+
+        PB_PBOS --> PB_PB["Selector: PullBin"]:::sel
+        PB_PBOS --> PB_LPS["LogPullStopped (FAIL)"]:::act
+
+        PB_PB --> PB_PBS["Sequence: PullBinSequence"]:::seq
+        PB_PB --> PB_REC["RecoverFromFailedBinPull (unhook wrist3 + home + restore col)"]:::act
+
+        PB_PBS --> PB_GHBP_SEL["Selector: GoHomeBeforePullOrLog"]:::sel
+        PB_GHBP_SEL --> PB_GHBP["MoveToHome (bin_pull_planner)"]:::act
+        PB_GHBP_SEL --> PB_LGHBP["LogHomeBeforePullFailed (FAIL)"]:::act
+
+        PB_PBS --> PB_DAB["DetectAndAddBin (snap rack_a + update obstacles)"]:::act
+        PB_PBS --> PB_DLCS["DetectLatchAndComputeSweep"]:::act
+        PB_PBS --> PB_MPH["MovePreHover"]:::act
+        PB_PBS --> PB_RIUE["RunInUnderEdge"]:::act
+        PB_PBS --> PB_HBE["HookBinEdge (latched=True)"]:::act
+        PB_PBS --> PB_AAPB["AttachAndPullBin (attach box + pull + sync colliders)"]:::act
+        PB_PBS --> PB_UFB["UnhookFromBin (latched=False)"]:::act
+        PB_PBS --> PB_RRFB["RotateAndRetractFromBin (tilt bin + retract + enable col)"]:::act
+        PB_PBS --> PB_MBVP["MoveToBinViewPose (full planner)"]:::act
+    end
+
+    %% =========================================================
+    %% 2. Pick-and-Place / Hose Picking Tree
+    %% =========================================================
+    subgraph PICK_TREE["2. Pick & Place / Hose Picking (PickPlaceOrder / HosePickOrder)"]
+        PP_ROOT["Sequence: PickPlaceOrder / HosePickOrder"]:::seq
+        PP_ROOT --> PP_IO["InitPickOrder (capture post-pull home override)"]:::act
+        PP_ROOT --> PP_RUN{{"FailureIsSuccess: RunOperationsLoop"}}:::dec
+        PP_ROOT --> PP_ROR["ReportPickOrderResult"]:::act
+        PP_ROOT --> PP_FGH["FinalUpdateAndGoHome"]:::act
+
+        PP_RUN --> PP_LOOP{{"RepeatUntil: ProcessAllOperations"}}:::dec
+        PP_LOOP --> PP_OLS["Selector: OrderLoopStep"]:::sel
+        PP_OLS --> PP_IOD(["IsPickOrderDone?"]):::cond
+        PP_OLS --> PP_PO["Sequence: ProcessOperation"]:::seq
+
+        PP_PO --> PP_SNO["SelectNextOperation"]:::act
+        PP_PO --> PP_GHO["Selector: GoHomeForOpOrStop"]:::sel
+        PP_PO --> PP_DET{{"FailureIsSuccess: TryDetectWithRetries"}}:::dec
+        PP_PO --> PP_SNAP["SnapBinToDetectedPose"]:::act
+        PP_PO --> PP_EOS["Selector: ExecuteOrSkipOperation"]:::sel
+
+        PP_GHO --> PP_GHFO["MoveToHome (op.name)"]:::act
+        PP_GHO --> PP_LHS["LogHomeStop (FAIL)"]:::act
+
+        PP_DET --> PP_RDG{{"Retry: RetryDetectPartAndBin"}}:::dec
+        PP_RDG --> PP_DPB["DetectPartAndBin"]:::act
+
+        PP_EOS --> PP_SING["Sequence: SkipIfNotDetected"]:::seq
+        PP_EOS --> PP_EPAP["Sequence: ExecutePickAndPlace"]:::seq
+
+        PP_SING --> PP_NG{{"Inverter: NoGraspsOrCuboid"}}:::dec
+        PP_NG --> PP_HDG(["HasDetectedGraspsAndCuboid?"]):::cond
+        PP_SING --> PP_MOS["MarkOperationSkipped"]:::act
+
+        PP_EPAP --> PP_CPO{{"FailureIsSuccess: CapturePickOutcome"}}:::dec
+        PP_EPAP --> PP_HPO["HandlePickOutcome"]:::act
+
+        PP_CPO --> PP_PAP["Sequence: PickAndPlace"]:::seq
+        PP_PAP --> PP_AGC["ApproachGraspCandidate (ranked + force guard)"]:::act
+        PP_PAP --> PP_CGCR["CloseGripperAndComputeRel (contact re-anchor)"]:::act
+        PP_PAP --> PP_LTH["LiftToHomeWithPart (hose dummy spheres if hose)"]:::act
+        PP_PAP --> PP_VGH(["VerifyGripperHolding?"]):::cond
+        PP_PAP --> PP_HV["Selector: HoseVerification"]:::sel
+        PP_PAP --> PP_CSMBP(["CheckStillMovingBeforePlace?"]):::cond
+        PP_PAP --> PP_APS["AttachPartSpheres"]:::act
+        PP_PAP --> PP_PP["Selector: PlacePart"]:::sel
+
+        PP_HV --> PP_NHM{{"Inverter: NotHoseMode"}}:::dec
+        PP_NHM --> PP_IHM(["IsHoseMode?"]):::cond
+        PP_HV --> PP_VH["Sequence: VerifyHose"]:::seq
+        PP_VH --> PP_SW3["SetWrist3ForHose"]:::act
+        PP_VH --> PP_VRHC["VerifyAndReplaceHoseCuboids (or drop+rotate on reject)"]:::act
+
+        PP_PP --> PP_PADZ["Sequence: PlaceAtDropZone"]:::seq
+        PP_PP --> PP_DBIB["DropBackInBin (fallback above bin/pick)"]:::act
+        PP_PADZ --> PP_MTDZ["MoveToDropZone"]:::act
+        PP_PADZ --> PP_RADZ["ReleaseAtDropZone (status=done)"]:::act
+    end

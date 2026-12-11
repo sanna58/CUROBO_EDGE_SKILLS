@@ -3,7 +3,7 @@
 #
 
 """Command to execute: 
-/home/sanna58/curobo/.venv/bin/python /home/sanna58/curobo/curobo/examples/getting_started/pick_place_panda.py --visualize --robot=ur15_custom_gripper.yml
+/home/sanna58/curobo/.venv/bin/python /home/sanna58/curobo/curobo/examples/ur_scripts/pick_place_panda.py --visualize --robot=ur15_custom_gripper.yml
 
 Options:
 --robot ur15_custom_gripper.yml
@@ -25,29 +25,23 @@ import argparse
 import os
 import sys
 from pathlib import Path
-from typing import List, Optional
 import math
 import html
 
 import torch
 import numpy as np
-import matplotlib.pyplot as plt
 import threading
-from PIL import Image
 from scipy.spatial.transform import Rotation as R
 import collections
 
-import io
-import matplotlib
 
-import curobo.runtime as runtime
 from curobo.motion_planner import MotionPlanner, MotionPlannerCfg
 from curobo._src.graph_planner.graph_planner_prm import PRMGraphPlanner
 from curobo._src.solver.solver_ik import IKSolver
 from curobo._src.solver.solver_trajopt import TrajOptSolver
 from curobo.types import ContentPath, GoalToolPose, JointState, Pose, ToolPoseCriteria
 from curobo.viewer import ViserVisualizer
-from curobo.scene import Scene, Cuboid, Mesh, Sphere, Cylinder
+from curobo.scene import Cuboid
 from curobo.sphere_fit import SphereFitType
 import trimesh
 
@@ -55,13 +49,20 @@ import rtde_control
 import rtde_receive
 import robotiq_gripper
 import time
+import py_trees
 
 from wara_tables import Tables
-from Openplx_loader import get_obstacle_collision_data, get_visual_mesh_data, parse_openplx_file, compose_pose_wxyz
-from vision_client import detect_bins, detect_latch_point, detect_grasp_and_cuboid, get_hose_cuboids, warm_up as vision_warm_up
+from Openplx_loader import parse_openplx_file, compose_pose_wxyz
+from vision_client import detect_bins, detect_latch_point, detect_grasp_and_cuboid, get_hose_cuboids
+from panda_bt_trees import (
+    build_panda_pick_order_tree,
+    build_panda_pull_bin_tree,
+    build_panda_pull_bins_tree,
+    run_panda_tree,
+)
 
 ROBOT_IP = "192.168.10.12" # ---> IP of the robot thorugh ethernet
-DB_IP = "192.168.1.141" # --> IP of the external database server (eduroom/new network)
+DB_IP = "192.168.50.227" # --> IP of the external database server (eduroom/new network)
 rtde_state = {"control": None, "receive": None, "connected": False}
 
 UR_JOINT_ORDER = ["shoulder_pan_joint", "shoulder_lift_joint", "elbow_joint","wrist_1_joint", "wrist_2_joint", "wrist_3_joint"]
@@ -197,6 +198,7 @@ def interactive_motion_planning(robot_file="franka.yml", scene_file="collision_t
     )
     server = viser_viz._server
     
+    gui_tree = GuiTreeView(server)
     gui_log = GuiLog(server)
     sys.stdout = _GuiStream(gui_log, sys.__stdout__)
     sys.stderr = _GuiStream(gui_log, sys.__stderr__)
@@ -483,154 +485,272 @@ def interactive_motion_planning(robot_file="franka.yml", scene_file="collision_t
             traj.position[0, n_steps - 1, :].unsqueeze(0),
             joint_names=traj.joint_names,
         )
-#region Bin Pulling
-    def pull_bin(box_name, pn):
-        """Detect and pull one bin. Runs in the calling thread. Returns True on success."""
+#region Behavior Tree Context & Workflows
+    def _attach_box_for_pull(box_name):
+        """Attach the box to the gripper link. Returns T_rel (tool -> box)."""
         nonlocal attached_idx
+        frame = obstacle_frames[box_name]
+        T_tool = _tool_T(current_state.squeeze(0))
+        T_rel = np.linalg.inv(T_tool) @ _T(np.array(frame.position), np.array(frame.wxyz))
+        _, mask_before = _active_mask(current_state)
+        _, mask_after = _active_mask(current_state)
+        attached_idx = np.where(mask_after & ~mask_before)[0]
+        clear_attached_spheres()
+        return T_rel
 
-        def attach_box(EDGE_BOX_NAME=box_name):
-            """Attach the box to the gripper link. Returns T_rel (tool -> box)."""
-            nonlocal attached_idx
-            frame = obstacle_frames[EDGE_BOX_NAME]
-            box_cols = get_part_collision_names(EDGE_BOX_NAME)
+    def _attach_part_spheres(part_name, cols):
+        nonlocal current_state, attached_idx
+        if rtde_state["connected"]:
+            current_state = get_robot_joint_state(planner)
+        js_now = planner.kinematics.get_active_js(current_state.clone())
+        T_end_in_link = np.eye(4)
+        T_end_in_link[2, 3] = 0.142
+        T_link = _tool_T(current_state.squeeze(0)) @ np.linalg.inv(T_end_in_link)
+        link_cuboids = _part_link_cuboids(part_name, T_link)
+        _, mask_before = _active_mask(current_state)
+        planner.attachment_manager.attach(
+            js_now, link_cuboids, num_spheres=30,
+            link_name="robotiq_hande_link",
+            sphere_fit_type=SphereFitType.VOXEL,
+            disable_obstacle_names=cols,
+        )
+        s, mask_after = _active_mask(current_state)
+        attached_idx = np.where(mask_after & ~mask_before)[0]
+        clear_attached_spheres()
+        for i in attached_idx:
+            x, y, z, r = s[i]
+            attached_handles[i] = server.scene.add_icosphere(
+                f"/debug/attached/{i}", radius=float(r), color=(255, 0, 0),
+                position=(float(x), float(y), float(z)), opacity=0.4)
 
-            T_tool = _tool_T(current_state.squeeze(0))
-            T_rel = np.linalg.inv(T_tool) @ _T(np.array(frame.position), np.array(frame.wxyz))
+    def _detach_part_spheres(cols):
+        nonlocal attached_idx
+        planner.attachment_manager.detach(link_name="robotiq_hande_link", enable_obstacle_names=cols)
+        clear_attached_spheres()
+        attached_idx = None
 
-            T_end_in_link = np.eye(4)
-            T_end_in_link[2, 3] = 0.142
-            _, mask_before = _active_mask(current_state)
-            s, mask_after = _active_mask(current_state)
-            attached_idx = np.where(mask_after & ~mask_before)[0]
+    def _set_attached_idx(val):
+        nonlocal attached_idx
+        attached_idx = val
 
-            clear_attached_spheres()
-            return T_rel
+    def _sync_robot_state():
+        nonlocal current_state
+        if rtde_state["connected"]:
+            current_state = get_robot_joint_state(planner)
 
-        ok = False
-        latched = False
-        box_cols = get_part_collision_names(box_name)
+    def _current_tool_T(sync=True):
+        if sync:
+            _sync_robot_state()
+        return _tool_T(current_state.squeeze(0))
+
+    def _capture_current_ur_joints_with_gripper():
+        _sync_robot_state()
+        q_cur = current_state.position.squeeze(0).cpu().numpy()
+        return [float(q_cur[planner.joint_names.index(j)]) for j in UR_JOINT_ORDER] + [0.0]
+
+    def _zero_ft_sensor():
         try:
-            if not move_to_home(active_planner=bin_pull_planner):
-                print("Could not reach home - stopping")
-                return False
-            js = get_robot_joint_state(planner) if rtde_state["connected"] else current_state
-            bin_pose = detect_bins(_tool_T(js.squeeze(0)), bin_name=pn)       # <- bin_name
-            if bin_pose is None:
-                print(f"{box_name} not detected")
-                return False
-            if add_or_move_part(box_name, bin_pose, instance_name=box_name) is None:
-                return False
-            box_cols = get_part_collision_names(box_name)
-            snap_rack_to_bin(bin_pose)
-            update_obstacles()
-
-            frame = obstacle_frames.get(box_name)
-            if frame is None:
-                print(f"'{box_name}' was not created")
-                return
-            
-            w, x, y, z = frame.wxyz
-            R_box = R.from_quat([x, y, z, w]) 
-
-            js = get_robot_joint_state(planner) if rtde_state["connected"] else current_state
-            try:
-                latch = detect_latch_point(_tool_T(js.squeeze(0)), bin_name=pn)
-            except Exception as e:
-                print(f"[latch] failed: {e}")
-                latch = None
-            if latch is None or "qw" not in latch:
-                print("No latching point - pull cancelled")
-                return
-            edge = np.array([latch["x"], latch["y"], latch["z"]], dtype=float)
-            R_tool = R.from_quat([latch["qx"], latch["qy"], latch["qz"], latch["qw"]]) * LATCH_ROLL_FIX
-            qx, qy, qz, qw = R_tool.as_quat()
-            tool_quat = [qw, qx, qy, qz]   
-            R_box = R_tool * TOOL_IN_BOX.inv()     
-
-            hover = edge + HOVER_DIR_WORLD * EDGE_Z_OFFSET
-            # Pull horizontally (parallel to the ground plane, world Z = 0) along TCP's Z projection toward robot base
-            tcp_z_horiz = R_tool.apply([0.0, 0.0, 1.0])
-            tcp_z_horiz[2] = 0.0
-            tcp_z_horiz /= np.linalg.norm(tcp_z_horiz)
-            to_base_horiz = np.array([-edge[0], -edge[1], 0.0], dtype=float)
-            sweep_unit = tcp_z_horiz if np.dot(tcp_z_horiz, to_base_horiz) >= 0.0 else -tcp_z_horiz
-            sweep_vec = sweep_unit * SWEEP_LENGTH
-            
-            # set_part_collision_enabled(box_name, False) # turning off so hand dont collide with box
-            
-            # Approach `hover` along the reverse sweep direction, so the last HOVER_APPROACH_DIST
-            # of the motion is a straight line travelling opposite to the sweep.
-            pre_hover = hover + sweep_unit * HOVER_APPROACH_DIST
-            if not go_to(pre_hover, tool_quat, active_planner=bin_pull_planner):          # free-space move to the start of the run-in
-                return
-            if not go_linear(hover, R_tool, tool_quat, active_planner=bin_pull_planner):  # straight line, direction = -sweep
-                return
-            if not go_to(edge, tool_quat, active_planner=bin_pull_planner): # Move up so the box is hooked from the bottom
-                return
-            latched = True
-            
-            T_rel = attach_box(box_name)
-            if not go_linear(edge + sweep_vec, R_tool, tool_quat, attach=(box_name, T_rel), active_planner=bin_pull_planner):
-                return
-                
-            # planner.attachment_manager.detach(link_name="robotiq_hande_link", enable_obstacle_names=box_cols)
-            clear_attached_spheres()
-            attached_idx = None
-            _sync_part_colliders(box_name)
-            set_part_collision_enabled(box_name, False) # turning off so hand dont collide with box
-                                
-            if not go_linear(hover + sweep_vec + UNHOOK_OFFSET, R_tool, tool_quat, active_planner=bin_pull_planner):
-                return
-            latched = False
-                
-            rotate_part_about_axis(box_name, "y", ROTATE_ANGLE_DEG) # Rotate the box about the X axis
-            
-            unhook_pos = hover + sweep_vec + UNHOOK_OFFSET
-            if not go_linear(unhook_pos + sweep_unit * UNHOOK_RETRACT_DIST, R_tool, tool_quat, active_planner=bin_pull_planner):
-                return
-            set_part_collision_enabled(box_name, True)
-
-            # Move above the pulled bin center and look straight down perpendicular to the bin.
-            bin_frame = obstacle_frames[box_name]
-            bin_center = np.array(bin_frame.position, dtype=float)
-            bw, bx, by, bz = bin_frame.wxyz
-            R_bin_now = R.from_quat([bx, by, bz, bw])
-            bin_up = R_bin_now.apply([0.0, 0.0, 1.0])
-            if bin_up[2] < 0.0:
-                bin_up = -bin_up
-            bin_up /= np.linalg.norm(bin_up)
-
-            z_axis = -bin_up
-            y_axis = sweep_unit - np.dot(sweep_unit, z_axis) * z_axis
-            y_axis /= np.linalg.norm(y_axis)
-            to_base = y_axis if np.dot(y_axis, -bin_center) >= 0.0 else -y_axis
-            view_pos = bin_center + bin_up * BIN_VIEW_Z_OFFSET + to_base * BIN_VIEW_BACK_OFFSET
-            x_axis = np.cross(y_axis, z_axis)
-            x_axis /= np.linalg.norm(x_axis)
-            R_view = R.from_matrix(np.column_stack([x_axis, y_axis, z_axis]))
-            if BIN_VIEW_ROLL_DEG != 0.0:
-                R_view = R_view * R.from_euler("z", BIN_VIEW_ROLL_DEG, degrees=True)
-            qx, qy, qz, qw = R_view.as_quat()
-            view_quat = [qw, qx, qy, qz]
-
-            if not go_to(view_pos, view_quat):
-                print(f"[pull_bin] could not reach bin viewing pose for {box_name}")
-                return
-            ok = True
+            rtde_state["control"].zeroFtSensor()
+            time.sleep(0.2)
         except Exception as e:
-            print(f"[pull_bin] {box_name} failed: {e}")
-        finally:
-            if not ok and is_moving:
-                if latched:
-                    clear_attached_spheres()
-                    attached_idx = None
-                    rotate_flange_deg(UNHOOK_FLANGE_ROT_DEG)
-                if not move_to_home():
-                    print("Could not reach home")
-                if latched:
-                    set_part_collision_enabled(box_name, True)
+            print(f"[force] zeroFtSensor failed (using baseline only): {e}")
+
+    class _PandaBTContext:
+        MAX_GRASP_RETRIES = 2
+        EDGE_Z_OFFSET = EDGE_Z_OFFSET
+        SWEEP_LENGTH = SWEEP_LENGTH
+        HOVER_DIR_WORLD = HOVER_DIR_WORLD
+        LATCH_ROLL_FIX = LATCH_ROLL_FIX
+        HOVER_APPROACH_DIST = HOVER_APPROACH_DIST
+        UNHOOK_OFFSET = UNHOOK_OFFSET
+        UNHOOK_FLANGE_ROT_DEG = UNHOOK_FLANGE_ROT_DEG
+        UNHOOK_RETRACT_DIST = UNHOOK_RETRACT_DIST
+        ROTATE_ANGLE_DEG = ROTATE_ANGLE_DEG
+        BIN_VIEW_Z_OFFSET = BIN_VIEW_Z_OFFSET
+        BIN_VIEW_BACK_OFFSET = BIN_VIEW_BACK_OFFSET
+        BIN_VIEW_ROLL_DEG = BIN_VIEW_ROLL_DEG
+        BIN_DROP_HEIGHT = BIN_DROP_HEIGHT
+        APPROACH_SPEED_MPS = APPROACH_SPEED_MPS
+        HOSE_WRIST3_TARGET_DEG = HOSE_WRIST3_TARGET_DEG
+        HOSE_REJECT_DROP_DIST = HOSE_REJECT_DROP_DIST
+
+        def __init__(self):
+            self.POSE_KEYS = POSE_KEYS
+            self.DETECT_RETRIES = DETECT_RETRIES
+            self.bb_namespace = f"panda_{id(self)}"
+            self.active_tree = None
+            self.bin_pull_planner = bin_pull_planner
+            self.obstacle_frames = obstacle_frames
+            self.pulled_boxes = pulled_boxes
+            self.processed_ids = processed_ids
+            self.order_ordered = order_ordered
+            self.order_home_override = order_home_override
+            self.contact = contact
+
+        def notify_tree(self):
+            text = (
+                py_trees.display.unicode_tree(self.active_tree.root, show_status=True)
+                if self.active_tree is not None
+                else "(idle)"
+            )
+            gui_tree.update(text)
+
+        def is_moving(self):
+            return is_moving
+
+        def stopped(self):
+            return stopped()
+
+        def is_real_robot(self):
+            return bool(robot_toggle.value)
+
+        def open_gripper(self):
+            rtde_state["gripper"].move_and_wait_for_pos(0, 255, 255)
+
+        def close_gripper(self):
+            rtde_state["gripper"].move_and_wait_for_pos(255, 255, 255)
+
+        def is_gripper_holding(self):
+            return is_gripper_holding()
+
+        def zero_ft_sensor(self):
+            _zero_ft_sensor()
+
+        def read_force_baseline(self):
+            return read_force_baseline()
+
+        def sync_robot_state(self):
+            _sync_robot_state()
+
+        def current_tool_T(self, sync=True):
+            return _current_tool_T(sync=sync)
+
+        def capture_current_ur_joints_with_gripper(self):
+            return _capture_current_ur_joints_with_gripper()
+
+        def make_T(self, pos, wxyz):
+            return _T(pos, wxyz)
+
+        def box_for(self, part_name):
+            return box_for(part_name)
+
+        def move_to_home(self, name=None, active_planner=None):
+            return move_to_home(name=name, active_planner=active_planner)
+
+        def move_to_joints(self, q_ur, tol=0.02, attach=None):
+            return move_to_joints(q_ur, tol=tol, attach=attach)
+
+        def go_to(self, pos, quat_wxyz, attach=None, linear_axis=None, force_guard=None, speed_mps=None, active_planner=None):
+            return go_to(pos, quat_wxyz, attach=attach, linear_axis=linear_axis,
+                         force_guard=force_guard, speed_mps=speed_mps, active_planner=active_planner)
+
+        def go_linear(self, target, R_tool, tool_quat, attach=None, fallback_steps=3, force_guard=None, speed_mps=None, active_planner=None):
+            return go_linear(target, R_tool, tool_quat, attach=attach, fallback_steps=fallback_steps,
+                             force_guard=force_guard, speed_mps=speed_mps, active_planner=active_planner)
+
+        def rotate_flange_deg(self, angle_deg=90.0, duration_s=1.0):
+            return rotate_flange_deg(angle_deg=angle_deg, duration_s=duration_s)
+
+        def set_wrist3_deg(self, target_deg, attach=None, max_vel_rad_s=1.5):
+            return set_wrist3_deg(target_deg, attach=attach, max_vel_rad_s=max_vel_rad_s)
+
+        def home_joints_for(self, name):
+            return home_joints_for(name)
+
+        def grasp_joints_for(self, part_name):
+            return grasp_joints_for(part_name)
+
+        def drop_joints(self):
+            return drop_joints()
+
+        def detect_bins(self, T_base_tcp, bin_name):
+            return detect_bins(T_base_tcp, bin_name=bin_name)
+
+        def detect_latch_point(self, T_base_tcp, bin_name):
+            return detect_latch_point(T_base_tcp, bin_name=bin_name)
+
+        def get_hose_cuboids(self, T_base_tcp):
+            return get_hose_cuboids(T_base_tcp)
+
+        def run_detection(self, op_row, success=True, hose=False):
+            return run_detection(op_row, success=success, hose=hose)
+
+        def add_or_move_part(self, asset_name, pose, instance_name=None):
+            return add_or_move_part(asset_name, pose, instance_name=instance_name)
+
+        def add_vision_part(self, v, cuboid):
+            return add_vision_part(v, cuboid)
+
+        def replace_part_with_cuboids(self, part_name, cuboids, T_base_tcp):
+            return replace_part_with_cuboids(part_name, cuboids, T_base_tcp)
+
+        def remove_part(self, part_name):
+            return remove_part(part_name)
+
+        def snap_rack_to_bin(self, bin_pose, rack_name="rack_a"):
+            return snap_rack_to_bin(bin_pose, rack_name=rack_name)
+
+        def rotate_part_about_axis(self, part_name, axis, angle_deg):
+            return rotate_part_about_axis(part_name, axis, angle_deg)
+
+        def update_obstacles(self):
+            return update_obstacles()
+
+        def get_part_collision_names(self, part_name):
+            return get_part_collision_names(part_name)
+
+        def set_part_collision_enabled(self, part_name, enabled):
+            return set_part_collision_enabled(part_name, enabled)
+
+        def sync_part_colliders(self, part_name):
+            return _sync_part_colliders(part_name)
+
+        def attach_box(self, box_name):
+            return _attach_box_for_pull(box_name)
+
+        def attach_part_spheres(self, part_name, cols):
+            return _attach_part_spheres(part_name, cols)
+
+        def detach_part_spheres(self, cols):
+            return _detach_part_spheres(cols)
+
+        def clear_attached_spheres(self):
+            return clear_attached_spheres()
+
+        def set_attached_idx(self, val):
+            return _set_attached_idx(val)
+
+        def vision_update(self, object_id, values):
+            return vision_update(object_id, values)
+
+        def get_vision_row(self, object_id):
+            return get_vision_row(object_id)
+
+        def has_pose(self, v):
+            return has_pose(v)
+
+        def next_pending_vision_row(self):
+            return next_pending_vision_row()
+
+        def order_active(self):
+            return order_active()
+
+        def order_mark_done(self, part_name):
+            return order_mark_done(part_name)
+
+    bt_ctx = _PandaBTContext()
+
+    def pull_bin(box_name, pn):
+        """Detect and pull one bin via Behavior Tree. Returns True on success."""
+        bb = py_trees.blackboard.Client(name="pull_bin", namespace=bt_ctx.bb_namespace)
+        bb.register_key(key="current_part", access=py_trees.common.Access.WRITE)
+        bb.register_key(key="current_box", access=py_trees.common.Access.WRITE)
+        bb.register_key(key="latched", access=py_trees.common.Access.WRITE)
+        bb.current_part = pn
+        bb.current_box = box_name
+        bb.latched = False
+        ok = run_panda_tree(bt_ctx, build_panda_pull_bin_tree(bt_ctx)) == py_trees.common.Status.SUCCESS
         return ok and is_moving
-#endregion
 
     def ensure_boxes_pulled(part_names_needed):
         nonlocal is_moving
@@ -639,23 +759,7 @@ def interactive_motion_planning(robot_file="franka.yml", scene_file="collision_t
             return
         is_moving = True
         try:
-            order_home_override["pulled_ok"] = False
-            order_home_override["joints"] = None
-            if not move_to_home(active_planner=bin_pull_planner):                 # stay at home when nothing needs pulling
-                print("Could not reach home")
-                return
-            for pn in part_names_needed:
-                box = box_for(pn)
-                if box in pulled_boxes:
-                    print(f"{box} already pulled")
-                    continue
-                print(f"=== Pulling {box} ===")
-                if not pull_bin(box, pn):
-                    print(f"Stopping: {box} was not pulled")
-                    return
-                pulled_boxes.add(box)
-            order_home_override["pulled_ok"] = True
-            print("All boxes for the order are pulled")
+            run_panda_tree(bt_ctx, build_panda_pull_bins_tree(bt_ctx, part_names_needed))
         finally:
             is_moving = False
 
@@ -673,7 +777,6 @@ def interactive_motion_planning(robot_file="franka.yml", scene_file="collision_t
             return
         start_worker(ensure_boxes_pulled, missing)
 
-#region Grasping
     def start_pick(hose=False):
         nonlocal is_moving
         if is_moving or estop_event.is_set():
@@ -689,382 +792,17 @@ def interactive_motion_planning(robot_file="franka.yml", scene_file="collision_t
                 print(f"Hose Picking only works with an order of {HOSE_PART}. Pick an order or pick hoses.")
                 return
 
-        def pick_and_place(op, grasps, cuboid, n_placed, wait_s=0.0):
-            """Try each ranked grasp until the approach is plannable.
-            Returns 'done', 'pick_failed', 'grasp_failed', 'place_failed' or 'aborted'."""
-            nonlocal current_state, attached_idx
-            APPROACH_DIST = 0.10
-            RETRACT_DIST  = 0.40
-            oid = op["object_id"]
-
-            update_obstacles()
-            if rtde_state["connected"]:
-                current_state = get_robot_joint_state(planner)
-
-            part = None
-            for rank, grasp in enumerate(grasps, start=1):
-                # write this candidate into the vision row and (re)create the part with it
-                vision_update(oid, {k: float(grasp[k]) for k in POSE_KEYS})
-                v = get_vision_row(oid)
-                if v is None or not has_pose(v):
-                    print(f"[grasp] candidate {rank}: pose not stored correctly - skipping")
-                    continue
-                part = add_vision_part(v, cuboid)
-                if part is None:
-                    continue
-
-                part_cols = get_part_collision_names(part)
-                set_part_collision_enabled(part, False)      # target must not block its own grasp
-
-                frame = obstacle_frames[part]
-                g_pos = np.array(frame.position, dtype=float)
-                w, x, y, z = frame.wxyz
-                R_tool = R.from_quat([x, y, z, w])
-                tool_quat = [w, x, y, z]
-                tool_z = R_tool.apply([0, 0, 1])
-                pre_pos  = g_pos - tool_z * APPROACH_DIST
-                lift_pos = g_pos - tool_z * RETRACT_DIST
-
-                # 1) move to pre-grasp. Stored joint pre-grasp belongs to the part, not to a
-                #    specific ranked grasp, so only use it for the best candidate.
-                pre_js = grasp_joints_for(part) if rank == 1 else None
-                ok = move_to_joints(pre_js) if pre_js is not None else go_to(pre_pos, tool_quat)
-
-                # 2) linear approach along tool Z
-                contact_hit = False
-                if ok:
-                    fg = None
-                    if robot_toggle.value:
-                        rtde_state["gripper"].move_and_wait_for_pos(0, 255, 255)   # open
-                        time.sleep(0.3)                                             # let the arm settle
-                        try:
-                            rtde_state["control"].zeroFtSensor()
-                            time.sleep(0.2)
-                        except Exception as e:
-                            print(f"[force] zeroFtSensor failed (using baseline only): {e}")
-                        fg = {"baseline": read_force_baseline(), "dir": tool_z}
-                    contact["hit"] = False
-                    ok = go_linear(g_pos, R_tool, tool_quat, force_guard=fg, speed_mps=APPROACH_SPEED_MPS)
-                    contact_hit = contact["hit"]
-
-                if ok:
-                    print(f"[grasp] candidate {rank}/{len(grasps)} is reachable")
-                    break
-
-                if stopped():                                 # e-stop / stop pressed, not a planning failure
-                    remove_part(part)
-                    return "aborted"
-
-                print(f"[grasp] candidate {rank}/{len(grasps)} failed to plan"
-                    + (" - trying next" if rank < len(grasps) else ""))
-                remove_part(part)
-                part = None
-
-            if part is None:
-                print(f"All {len(grasps)} grasp candidate(s) failed for operation {oid}")
-                return "pick_failed"
-
-            # 3) close the gripper (grasp verification happens right after lifting)
-            if robot_toggle.value:
-                rtde_state["gripper"].move_and_wait_for_pos(255, 255, 255)
-
-            def attach_part_spheres(part_name, cols):
-                nonlocal current_state, attached_idx
-                if rtde_state["connected"]:
-                    current_state = get_robot_joint_state(planner)
-                js_now = planner.kinematics.get_active_js(current_state.clone())
-                T_end_in_link = np.eye(4)
-                T_end_in_link[2, 3] = 0.142
-                T_link = _tool_T(current_state.squeeze(0)) @ np.linalg.inv(T_end_in_link)
-                link_cuboids = _part_link_cuboids(part_name, T_link)
-                _, mask_before = _active_mask(current_state)
-                planner.attachment_manager.attach(
-                    js_now, link_cuboids, num_spheres=30,
-                    link_name="robotiq_hande_link",
-                    sphere_fit_type=SphereFitType.VOXEL,
-                    disable_obstacle_names=cols,
-                )
-                s, mask_after = _active_mask(current_state)
-                attached_idx = np.where(mask_after & ~mask_before)[0]
-                clear_attached_spheres()
-                for i in attached_idx:
-                    x, y, z, r = s[i]
-                    attached_handles[i] = server.scene.add_icosphere(
-                        f"/debug/attached/{i}", radius=float(r), color=(255, 0, 0),
-                        position=(float(x), float(y), float(z)), opacity=0.4)
-
-            def detach_part_spheres(cols):
-                nonlocal attached_idx
-                planner.attachment_manager.detach(link_name="robotiq_hande_link", enable_obstacle_names=cols)
-                clear_attached_spheres()
-                attached_idx = None
-
-            # ---- attach: part becomes spheres on the gripper link ----
-            frame = obstacle_frames[part]
-            if contact_hit and not hose:
-                # we stopped short of the planned grasp pose: re-anchor the part to where the tool really is
-                # (for hoses the dummy cuboid is already centered safely inside the bin cavity)
-                T_now = _tool_T(current_state.squeeze(0))
-                q = R.from_matrix(T_now[:3, :3]).as_quat()
-                frame = obstacle_frames[part]
-                frame.position = tuple(T_now[:3, 3])
-                frame.wxyz = (q[3], q[0], q[1], q[2])
-                _sync_part_colliders(part)
-            
-            if rtde_state["connected"]:
-                current_state = get_robot_joint_state(planner)
-            T_rel = np.linalg.inv(_tool_T(current_state.squeeze(0))) @ _T(np.array(frame.position), np.array(frame.wxyz))
-            if hose:
-                # Attach the large bin-fitted dummy cuboid BEFORE planning to home so cuRobo
-                # must extract the gripper + cuboid vertically out of the bin to avoid bin walls.
-                attach_part_spheres(part, part_cols)
-                lift_ok = move_to_joints(home_joints_for(op["name"]), attach=(part, T_rel))
-                detach_part_spheres(part_cols)
-                set_part_collision_enabled(part, False)
-            else:
-                lift_ok = move_to_joints(home_joints_for(op["name"]), attach=(part, T_rel))
-            if not lift_ok:
-                if stopped():
-                    remove_part(part); return "aborted"
-                remove_part(part); return "pick_failed"
-
-            # 4) verify grasp right after returning to home
-            if robot_toggle.value and not is_gripper_holding():
-                rtde_state["gripper"].move_and_wait_for_pos(0, 255, 255)
-                remove_part(part); return "grasp_failed"
-
-            if hose:
-                if not set_wrist3_deg(HOSE_WRIST3_TARGET_DEG, attach=(part, T_rel)):
-                    return "aborted"
-                if rtde_state["connected"]:
-                    current_state = get_robot_joint_state(planner)
-                T_base_tcp = _tool_T(current_state.squeeze(0))
-                hose_accepted = False
-                hose_cuboids = []
-                try:
-                    hose_accepted, hose_cuboids, _ = get_hose_cuboids(T_base_tcp)
-                except Exception as e:
-                    print(f"[hose] get_hose_cuboids failed: {e}")
-
-                if not hose_accepted:
-                    drop_pos = T_base_tcp[:3, 3] - np.array([0.0, 0.0, HOSE_REJECT_DROP_DIST])
-                    R_cur = R.from_matrix(T_base_tcp[:3, :3])
-                    qx, qy, qz, qw = R_cur.as_quat()
-                    cur_quat = [qw, qx, qy, qz]
-                    print(f"[hose] grasp not accepted - moving vertically down {HOSE_REJECT_DROP_DIST:.2f} m to drop {part}")
-                    if not go_linear(drop_pos, R_cur, cur_quat, attach=(part, T_rel)):
-                        if stopped():
-                            remove_part(part); return "aborted"
-                        print("[hose] could not move down before dropping - releasing from current position")
-                    else:
-                        # Rotate end-effector 90 deg around tool Z in whichever direction is reachable
-                        if rtde_state["connected"]:
-                            current_state = get_robot_joint_state(planner)
-                        T_drop = _tool_T(current_state.squeeze(0))
-                        p_drop = T_drop[:3, 3]
-                        R_drop = R.from_matrix(T_drop[:3, :3])
-                        rotated = False
-                        for deg in (90.0, -90.0):
-                            R_rot = R_drop * R.from_euler("z", deg, degrees=True)
-                            rqx, rqy, rqz, rqw = R_rot.as_quat()
-                            if go_to(p_drop, [rqw, rqx, rqy, rqz], attach=(part, T_rel)):
-                                print(f"[hose] rotated end-effector by {deg:+.0f} deg before dropping")
-                                rotated = True
-                                break
-                            if stopped():
-                                remove_part(part); return "aborted"
-                        if not rotated:
-                            print("[hose] could not rotate +/-90 deg at drop pose - releasing as is")
-                    if robot_toggle.value:
-                        rtde_state["gripper"].move_and_wait_for_pos(0, 255, 255)
-                    remove_part(part)
-                    return "grasp_failed"
-
-                if hose_cuboids:
-                    replace_part_with_cuboids(part, hose_cuboids, T_base_tcp)
-                    part_cols = get_part_collision_names(part)
-                    T_rel = np.eye(4)
-                    print(f"[hose] spawned {len(hose_cuboids)} hose cuboid(s) attached to TCP")
-
-            if not is_moving:
-                return "place_failed"
-            if stopped():
-                return "aborted"
-
-            # ---- 2) attach the part to the gripper link at the lifted/home pose ----
-            attach_part_spheres(part, part_cols)
-
-            # ---- 3) plan the place from the current (post-lift) state, with the part attached ----
-            def give_up_place():
-                nonlocal attached_idx
-                planner.attachment_manager.detach(link_name="robotiq_hande_link", enable_obstacle_names=part_cols)
-                clear_attached_spheres()
-                attached_idx = None
-
-            def drop_back_in_bin():
-                """Carry the part to BIN_DROP_HEIGHT above its bin, release it, remove it from the scene.
-                Returns 'grasp_failed' (treated like an empty grasp), 'aborted', or 'place_failed' if even this fails."""
-                bin_frame = obstacle_frames.get(box_for(op["name"]))
-                base = np.array(bin_frame.position if bin_frame is not None else g_pos, dtype=float)
-                above = base + np.array([0.0, 0.0, BIN_DROP_HEIGHT])
-                print(f"[drop-back] carrying {part} to {np.round(above, 3)}, "
-                    f"{BIN_DROP_HEIGHT * 100:.0f} cm above {'the bin' if bin_frame is not None else 'the pick position'}")
-
-                if not go_to(above, tool_quat, attach=(part, T_rel)):
-                    if stopped():
-                        return "aborted"
-                    print("[drop-back] could not reach the point above the bin")
-                    give_up_place()                       # last resort: old behaviour
-                    return "place_failed"
-                if stopped():
-                    return "aborted"
-
-                if robot_toggle.value:
-                    rtde_state["gripper"].move_and_wait_for_pos(0, 255, 255)   # open: release the part
-
-                nonlocal attached_idx
-                planner.attachment_manager.detach(link_name="robotiq_hande_link", enable_obstacle_names=part_cols)
-                clear_attached_spheres()
-                attached_idx = None
-                remove_part(part)
-                print(f"[drop-back] {part} released and removed from the scene")
-                return "grasp_failed"
-
-            q_drop = drop_joints()
-            if q_drop is None:
-                print("No drop_zone joints stored - cannot place")
-                give_up_place()
-                return drop_back_in_bin()
-
-            # ---- 3+4) carry the part from home to the drop joints ----
-            if not move_to_joints(q_drop, attach=(part, T_rel)):
-                if stopped():
-                    return "aborted"
-                print(f"Place failed from home for {part}")
-                return drop_back_in_bin()
-                
-            if stopped():
-                return "aborted"
-            if robot_toggle.value:
-                rtde_state["gripper"].move_and_wait_for_pos(0, 255, 255)
-
-            planner.attachment_manager.detach(link_name="robotiq_hande_link", enable_obstacle_names=part_cols)
-            clear_attached_spheres()
-            attached_idx = None
-            _sync_part_colliders(part)
-            set_part_collision_enabled(part, False)
-            return "done"
-        
         def plan_grasp_and_execute():
-            nonlocal is_moving, current_state
+            nonlocal is_moving
             if not order_active():
                 print("No active order - place an order first")
                 return
-            
             is_moving = True
             try:
-                if order_home_override["pulled_ok"] and order_home_override["joints"] is None:
-                    if rtde_state["connected"]:
-                        current_state = get_robot_joint_state(planner)
-                    q_cur = current_state.position.squeeze(0).cpu().numpy()
-                    order_home_override["joints"] = [
-                        float(q_cur[planner.joint_names.index(j)]) for j in UR_JOINT_ORDER
-                    ] + [0.0]
-                    print(f"[home] using current post-pull pose as home for this order: "
-                          f"{[round(math.degrees(v), 1) for v in order_home_override['joints'][:6]]} deg")
-                n_placed = 0
-                last_part_name = next(iter(order_ordered), None)
-                grasp_attempts = {}          # object_id -> failed grasps so far
-                MAX_GRASP_RETRIES = 2
-                last_pick_ok = True     # result of the previous pick, sent to the vision service
-                while is_moving and order_active():
-                    op = next_pending_vision_row()          # next operation in the list
-                    if op is None:
-                        print("Operation list exhausted")
-                        break
-                    last_part_name = op["name"]
-
-                    # 1) go where the camera can see the bin
-                    if not move_to_home(op["name"]):
-                        print("Could not reach home - stopping")
-                        break
-
-                    # 2) detect ONE object of this type (retry a couple of times)
-                    grasps = []
-                    cuboid = bin_pose = None
-                    for attempt in range(1, DETECT_RETRIES + 1):
-                        try:
-                            grasps, cuboid, b = run_detection(op, success=last_pick_ok, hose=hose)
-                            if b is not None:
-                                bin_pose = b          # keep the bin even if the grasp is missing
-                        except Exception as e:
-                            print(f"[detect] failed: {e}")
-                            grasps, cuboid = [], None
-                        if grasps and cuboid is not None:
-                            break
-                        print(f"[detect] no {op['name']} found (attempt {attempt}/{DETECT_RETRIES})")
-
-                    # 2b) snap the bin to the detected bin center (skipped if none was reported)
-                    if bin_pose is not None:
-                        bin_name = box_for(op["name"])
-                        if add_or_move_part(bin_name, bin_pose, instance_name=bin_name) is not None:
-                            update_obstacles()
-                            print(f"[bin] {bin_name} snapped to {[round(bin_pose[k], 3) for k in ('x', 'y', 'z')]}")
-                        else:
-                            print(f"[bin] could not add {bin_name} - continuing without it")
-
-                    if not grasps or cuboid is None:
-                        print(f"Skipping operation {op['object_id']} ({op['name']}): not detected")
-                        processed_ids.add(op["object_id"])
-                        continue
-
-                    # 3+4) pick and place, trying up to 3 ranked grasps
-                    part = f"{op['name']}_{op['object_id']}"
-                    print(f"=== Pick and place {part} ({len(grasps)} grasp candidate(s)) ===")
-                    
-                    status = pick_and_place(op, grasps, cuboid, n_placed, wait_s=HOSE_LIFT_WAIT_S if hose else 0.0)
-
-                    last_pick_ok = (status != "pick_failed")
-
-                    if status == "aborted":
-                        print("Stopped - leaving the pick and place loop")
-                        break
-
-                    if status == "grasp_failed":
-                        # pick_and_place already reopened the gripper and removed the part from the scene
-                        oid = op["object_id"]
-                        grasp_attempts[oid] = grasp_attempts.get(oid, 0) + 1
-                        vision_update(oid, {k: None for k in POSE_KEYS})   # clear the stale pose
-                        print(f"Grasp failed for {part} (attempt {grasp_attempts[oid]}/{MAX_GRASP_RETRIES})")
-                        if not move_to_home(op["name"]):
-                            print("Could not reach home - stopping")
-                            break
-                        if grasp_attempts[oid] >= MAX_GRASP_RETRIES:
-                            print(f"Giving up on operation {oid} ({op['name']}) after {MAX_GRASP_RETRIES} failed grasps")
-                            processed_ids.add(oid)
-                        continue          # not processed -> the same operation is detected again
-
-                    processed_ids.add(op["object_id"])
-
-                    if status == "done":
-                        n_placed += 1
-                        order_mark_done(op["name"])
-                    elif status == "place_failed":
-                        print(f"Stopping: the robot may still be holding {part}")
-                        break
-                    else:
-                        print(f"Skipping {part}")
-                        vision_update(op["object_id"], {k: None for k in POSE_KEYS})
-
-                print(f"Finished: {n_placed} part(s) placed")
-                print("Order complete" if not order_active()
-                      else "Order NOT complete - see the Order panel")
-                if not stopped():
-                    update_obstacles()
-                    if not move_to_home(last_part_name):
-                        print("Could not reach home")
+                run_panda_tree(bt_ctx, build_panda_pick_order_tree(bt_ctx, hose=hose))
             finally:
                 is_moving = False
+
         start_worker(plan_grasp_and_execute)
 #endregion
 
@@ -1926,6 +1664,8 @@ def interactive_motion_planning(robot_file="franka.yml", scene_file="collision_t
         scene_update_btn.value = False
         clear_order()
         pulled_boxes.clear()
+        bt_ctx.active_tree = None
+        bt_ctx.notify_tree()
         print("Scene refreshed")
         
     def get_robot_joint_state(planner):
@@ -2088,6 +1828,47 @@ def interactive_motion_planning(robot_file="franka.yml", scene_file="collision_t
         print("\nShutting down...")
     finally:
         sys.stdout, sys.stderr = sys.__stdout__, sys.__stderr__
+
+class GuiTreeView:
+    """Live Behavior Tree status panel in Viser."""
+
+    _STATUS_COLORS = (
+        ("[✓]", "#22c55e"),
+        ("[*]", "#f59e0b"),
+        ("[✕]", "#ef4444"),
+        ("[-]", "#9ca3af"),
+    )
+
+    def __init__(self, server, height_px=260):
+        self._height = height_px
+        self._lock = threading.RLock()
+        self._last = ""
+        with server.gui.add_folder("Behavior Tree"):
+            self._html = server.gui.add_html(self._wrap("(idle)"))
+
+    def _wrap(self, body):
+        return (
+            f'<div style="height:{self._height}px; overflow:auto; font-family:monospace; '
+            'font-size:11px; white-space:pre; padding:6px; '
+            f'border:1px solid #8886; border-radius:4px;">{body}</div>'
+        )
+
+    def _colorize(self, text):
+        escaped = html.escape(text)
+        for token, color in self._STATUS_COLORS:
+            escaped = escaped.replace(
+                html.escape(token),
+                f'<span style="color:{color}; font-weight:bold;">{html.escape(token)}</span>',
+            )
+        return escaped
+
+    def update(self, text):
+        with self._lock:
+            if text == self._last:
+                return
+            self._last = text
+            self._html.content = self._wrap(self._colorize(text or "(idle)"))
+
 
 class _GuiStream:
     """File-like object: writes to the original stream and to the GUI log."""

@@ -2,7 +2,8 @@
 
     python ur_pick_place_gui.py --config cell_config.yaml
 
-Needs next to it: ur_pick_place.py, ur_motion.py, vision_client.py, robotiq_gripper.py
+Needs next to it: ur_pick_place.py, ur_motion.py, ur_bt_behaviors.py, ur_bt_trees.py,
+                  vision_client.py, robotiq_gripper.py
 """
 import argparse
 import collections
@@ -16,6 +17,7 @@ import numpy as np
 import viser
 from viser.extras import ViserUrdf
 
+from bt_common import GuiTreeView
 from ur_motion import UR_JOINT_ORDER
 from ur_pick_place import PickPlaceController
 
@@ -88,6 +90,7 @@ class App:
             on_state=self.show_robot,
             on_path=self.show_path,
             on_order_change=self.render_order,
+            on_tree_change=self.show_tree,
         )
         self.robot_view = ViserUrdf(self.server, urdf_or_path=Path(self.ctrl.urdf), root_node_name="/robot")
         self.view_joints = list(self.robot_view.get_actuated_joint_limits().keys())
@@ -107,6 +110,10 @@ class App:
         if np.ptp(np.array(points), axis=0).max() > 1e-3:
             self._path_handle = self.server.scene.add_spline_catmull_rom(
                 "/planned_path", np.array(points), color=(0, 200, 0), line_width=3.0)
+
+    def show_tree(self, text):
+        if hasattr(self, "tree_view"):
+            self.tree_view.update(text)
 
     # ===================================================================== GUI callbacks
     def render_order(self):
@@ -166,6 +173,7 @@ class App:
         gui.add_button("Grasp", color="blue").on_click(lambda _: self.ctrl.on_pick(False))
         gui.add_button("Hose Picking", color="violet").on_click(lambda _: self.ctrl.on_pick(True))
         gui.add_button("Refresh", color="orange").on_click(self.on_refresh)
+        self.tree_view = GuiTreeView(self.server)
         self.log = GuiLog(self.server)
 
 
