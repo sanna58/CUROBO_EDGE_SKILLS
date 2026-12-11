@@ -1,0 +1,105 @@
+robot: {ip: 192.168.10.12, gripper_port: 63352, curobo_robot_yml: /home/sanna58/curobo/curobo/content/configs/robot/ur15_custom_gripper.yml,
+  urdf_path: null, tool_link: null, base_link: base_link, flange_link: tool0}
+scene_file: /home/sanna58/curobo/curobo/content/configs/scene/collision_test.yml
+home_default: [-74.11, -92.86, -67.17, -110.28, 90.15, 191.80, 0.025]
+home_positions:
+  part_a: [-74.11, -92.86, -67.17, -110.28, 90.15, 191.80, 0.025]
+  part_b: [-74.11, -92.86, -67.17, -110.28, 90.15, 191.80, 0.025]
+  part_c: [-74.11, -92.86, -67.17, -110.28, 90.15, 191.80, 0.025]
+  part_d: [-74.11, -92.86, -67.17, -110.28, 90.15, 191.80, 0.025]
+  part_e: [-74.11, -92.86, -67.17, -110.28, 90.15, 191.80, 0.025]
+  table_top: [-74.11, -92.86, -67.17, -110.28, 90.15, 191.80, 0.025]
+  part_a_bin_pull: [2.37, -94.77, -142.18, 15.84, 99.82, 179.91, 0.025]
+  drop_zone: [-39.17, -121.17, -79.34, -68.7, 90.52, 140.88, 0.025]
+  part_b_bin_pull: [2.37, -94.77, -142.18, 15.84, 99.82, 179.91, 0.025]
+assets:
+  Liu_frame:
+    role: static_part
+    openplx_path: WARA Assets/Liu_frame/Liu_frame.openplx
+    pose: [0.0, 1.4, -0.8, 0.7071068, 0.0, 0.0, 0.7071068]
+  rack_a:
+    role: static_part
+    openplx_path: WARA Assets/rack_a/rack_a.openplx
+    pose: [-1.3, 0.0, -1.0, 1.0, 0.0, 0.0, 0.0]
+  box_a:
+    role: box_part
+    openplx_path: WARA Assets/box_a/box_a.openplx
+    pose: [1.25, -0.25, 0.125, 0.7071068, 0.0, 0.0, 0.7071068]
+  box_b:
+    role: box_part
+    openplx_path: WARA Assets/box_b/box_b.openplx
+    pose: [1.25, 0.25, 0.125, 0.7071068, 0.0, 0.0, 0.7071068]
+  LiU_blue:
+    role: box_part
+    openplx_path: WARA Assets/LiU_blue/LiU_blue.openplx
+    pose: [1.25, -0.25, 0.125, 0.0, 0.0, 0.0, 1.0]
+  LiU_white:
+    role: box_part
+    openplx_path: WARA Assets/LiU_white/LiU_white.openplx
+    pose: [1.25, -0.25, 0.125, 0.0, 0.0, 0.0, 1.0]
+  Husqvarna:
+    role: box_part
+    openplx_path: WARA Assets/Husqvarna/Husqvarna.openplx
+    pose: [1.25, -0.25, 0.125, 0.0, 0.0, 0.0, 1.0]
+  part_b_box:
+    role: box_part
+    openplx_path: WARA Assets/box_b/box_b.openplx
+    pose: [1.25, -0.25, 0.125, 1.0, 0.0, 0.0, 0.0]
+  part_a_box:
+    role: box_part
+    openplx_path: WARA Assets/box_b/box_b.openplx
+    pose: [1.25, -0.25, 0.125, 1.0, 0.0, 0.0, 0.0]
+  part_d_box:
+    role: box_part
+    openplx_path: WARA Assets/box_b/box_b.openplx
+    pose: [1.25, -0.25, 0.125, 0.7071068, 0.0, 0.0, 0.7071068]
+  part_a:
+    role: part
+    openplx_path: WARA Assets/part_a/part_a.openplx
+    pose: [0.6, 0.0, 0.3, 0.0, 1.0, 0.0, 0.0]
+  part_b:
+    role: part
+    openplx_path: WARA Assets/part_b/part_b.openplx
+    pose: [0.65, 0.0, 0.2, 0.0, 1.0, 0.0, 0.0]
+  part_d:
+    role: part
+    openplx_path: WARA Assets/part_d/part_d.openplx
+    pose: [0.6, 0.0, 0.3, 0.0, 1.0, 0.0, 0.0]
+  part_c_box:
+    role: box_part
+    openplx_path: WARA Assets/box_a/box_a.openplx
+    pose: [1.25, -0.25, 0.125, 0.7071068, 0.0, 0.0, 0.7071068]
+  part_e_box:
+    role: box_part
+    openplx_path: WARA Assets/box_a/box_a.openplx
+    pose: [1.25, -0.25, 0.125, 0.7071068, 0.0, 0.0, 0.7071068]
+  drop_zone:
+    role: drop_zone
+    openplx_path: WARA Assets/box_b/box_b.openplx
+    pose: [-0.7, 0.8, -0.06, 1.0, 0.0, 0.0, 0.0]
+static_parts: [rack_a, drop_zone]
+motion: {speed_scale: 0.25, joint_speed: 1.0, joint_acc: 1.2, linear_speed: 0.25,
+  linear_acc: 0.5, retreat_height: 0.25}
+grasp: {approach_dist: 0.1, approach_speed: 0.1, lift_height: 0.2, bin_drop_height: 0.2,
+  max_retries: 2}
+hose:
+  part: part_d
+  service: hose_picking
+  lift_height: 0.3
+  wrist3_deg: 100.0
+  dummy_z: 0.115
+  fallback_dims: [0.42, 0.24, 0.14]
+force: {threshold_n: 25.0, hard_limit_n: 55.0, consecutive: 2, joint_deviation_rad: 0.01,
+  deviation_consecutive: 2, baseline_samples: 20, ignore_s: 0.1, stop_decel: 10.0}
+safety:
+  collision_check: block
+  tcp_min_z: -1.0
+  max_joint_travel_deg: 360
+  max_linear_joint_step_deg: 15
+  radii: {elbow: 0.08, wrist_1: 0.06, wrist_2: 0.06, wrist_3: 0.05, gripper: 0.035,
+    tcp: 0.01}
+vision:
+  simulate: false
+  simulated_grasp: [0.6, 0.0, 0.3, 0.0, 1.0, 0.0, 0.0]
+  retries: 2
+  settle_s: 1.5

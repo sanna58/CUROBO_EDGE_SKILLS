@@ -24,19 +24,19 @@ trait box_bBody:
 	geometry_box_b_collision_002 is Physics3D.Geometries.Box:
 		local_transform.position: {-0.2725, -0.002306, 0.111590}
 		local_transform.rotation: {0.0, 0.0, 0.706429, 0.706429}
-		size: {0.398532, 0.005, 0.204111}
+		size: {0.398532, 0.01, 0.204111}
 	geometry_box_b_collision_003 is Physics3D.Geometries.Box:
 		local_transform.position: {0.2725, -0.002306, 0.111590}
 		local_transform.rotation: {0.0, 0.0, 0.706429, 0.706429}
-		size: {0.398532, 0.005, 0.204111}
+		size: {0.398532, 0.01, 0.204111}
 	geometry_box_b_collision_004 is Physics3D.Geometries.Box:
 		local_transform.position: {0.001889, 0.1875, 0.11159}
 		local_transform.rotation: {0.0, 0.0, 0.706429, 0.706429}
-		size: {0.010, 0.592, 0.204111}
+		size: {0.020, 0.592, 0.204111}
 	geometry_box_b_collision_005 is Physics3D.Geometries.Box:
 		local_transform.position: {0.001889, -0.1875, 0.11159}
 		local_transform.rotation: {0.0, -0.0, 0.706429, 0.706429}
-		size: {0.010, 0.592, 0.204111}
+		size: {0.020, 0.592, 0.204111}
 	geometry_box_b_collision_006 is Physics3D.Geometries.Box:
 		local_transform.position: {-0.3175, 0.0, 0.22318}
 		local_transform.rotation: {0.000000, 0.000000, 0.707107, 0.707107}

@@ -18,7 +18,7 @@ trait rack_aBody:
 		local_transform.rotation: {0.000000, 0.000000, 0.000000, 1.000000}
 		scale: {1.000000, 1.000000, 1.000000}
 	geometry_rack_a_collision_001 is Physics3D.Geometries.Box:
-		local_transform.position: {0.000000, 0.000000, 0.616107}
+		local_transform.position: {0.000000, 0.000000, 0.80}
 		local_transform.rotation: {0.000000, 0.000000, 0.000000, 1.000000}
 		size: {0.418966, 0.976904, 0.020000}
 	geometry_rack_a_collision_002 is Physics3D.Geometries.Box:
@@ -26,23 +26,23 @@ trait rack_aBody:
 		local_transform.rotation: {0.000000, 0.000000, 0.000000, 1.000000}
 		size: {0.418966, 0.976904, 0.020000}
 	geometry_rack_a_collision_003 is Physics3D.Geometries.Box:
-		local_transform.position: {-0.143351, 0.000000, 0.881453}
+		local_transform.position: {-0.143351, 0.000000, 1.03}
 		local_transform.rotation: {1.000000, -0.000000, -0.000000, 0.000000}
 		size: {0.132381, 0.976904, 0.020000}
 	geometry_rack_a_collision_004 is Physics3D.Geometries.Box:
-		local_transform.position: {0.000000, 0.000000, 1.330434}
+		local_transform.position: {0.000000, 0.000000, 1.45}
 		local_transform.rotation: {0.000000, 0.000000, 0.000000, 1.000000}
-		size: {0.418966, 0.976904, 0.020000}
+		size: {0.418966, 0.976904, 0.15}
 	geometry_rack_a_collision_005 is Physics3D.Geometries.Box:
 		local_transform.position: {0.000000, -0.501199, 0.751625}
 		local_transform.rotation: {0.707107, 0.000000, 0.000000, 0.707107}
-		size: {0.418966, 1.500000, 0.020000}
+		size: {0.418966, 1.7200000, 0.020000}
 	geometry_rack_a_collision_006 is Physics3D.Geometries.Box:
 		local_transform.position: {0.000000, 0.499925, 0.751625}
 		local_transform.rotation: {0.707107, 0.000000, 0.000000, 0.707107}
-		size: {0.418966, 1.500000, 0.020000}
+		size: {0.418966, 1.7200000, 0.020000}
 	geometry_rack_a_collision_007 is Physics3D.Geometries.Box:
-		local_transform.position: {0.143900, 0.000000, 0.881453}
+		local_transform.position: {0.143900, 0.000000, 1.03}
 		local_transform.rotation: {1.000000, -0.000000, -0.000000, 0.000000}
 		size: {0.132381, 0.976904, 0.020000}
 

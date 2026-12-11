@@ -54,7 +54,7 @@ __all__ = ["WaraDB", "Jsonb"]
 # ---- Team connection defaults (used when WARA_DB_URL is not set) ----------
 # The host IP changes on eduroam (~every 4 h). Ask Oscar for the current one and
 # either edit DB_HOST here or set WARA_DB_HOST in your environment.
-DEFAULT_HOST = "192.168.50.227"
+DEFAULT_HOST = "192.168.1.141"
 DB_PORT = 5432
 DB_NAME = "wara"
 DB_USER = "wara"
