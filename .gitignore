@@ -165,5 +165,11 @@ docker/pkgs/*
 !docs/images/*.svg
 
 # ROS2 colcon build artifacts
+build/
 install/
 log/
+
+# UR project local/generated artifacts
+force_log.yaml
+get-pip.py
+shared_data/
