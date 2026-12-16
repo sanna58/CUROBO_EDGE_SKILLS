@@ -337,3 +337,58 @@ def test_hose_pick_rejected_drops_and_exhausts_retries():
     assert 1 in ctx.processed_ids
     assert ctx.order_remaining["part_d"] == 1
     assert ctx.events.count("get_hose_cuboids") == ctx.MAX_GRASP_RETRIES
+
+
+def test_pick_order_timing_breakdown():
+    from bt_common import OperationTimer
+
+    logs = []
+    ctx = FakePandaContext({"part_a": 1})
+    ctx.timer = OperationTimer(log=logs.append)
+
+    orig_home = ctx.move_to_home
+    orig_go_to = ctx.go_to
+    orig_go_linear = ctx.go_linear
+    orig_joints = ctx.move_to_joints
+
+    def timed_home(name=None, active_planner=None):
+        ok = orig_home(name=name, active_planner=active_planner)
+        ctx.timer.record(f"move_to_home({name or 'default'})", "planner.plan_cspace", 0.25, 0.80, ok=ok)
+        return ok
+
+    def timed_go_to(*args, **kwargs):
+        ok = orig_go_to(*args, **kwargs)
+        ctx.timer.record("go_to", "planner.plan_pose", 0.40, 1.10, ok=ok)
+        return ok
+
+    def timed_go_linear(*args, **kwargs):
+        ok = orig_go_linear(*args, **kwargs)
+        ctx.timer.record("go_to(linear=z)", "planner.plan_pose", 0.35, 0.90, ok=ok)
+        return ok
+
+    def timed_joints(*args, **kwargs):
+        ok = orig_joints(*args, **kwargs)
+        ctx.timer.record("move_to_joints", "planner.plan_cspace", 0.20, 0.70, ok=ok)
+        return ok
+
+    ctx.move_to_home = timed_home
+    ctx.go_to = timed_go_to
+    ctx.go_linear = timed_go_linear
+    ctx.move_to_joints = timed_joints
+
+    ctx.timer.start_run("PickPlaceOrder")
+    status = run_panda_tree(ctx, build_panda_pick_order_tree(ctx, hose=False))
+    summary = ctx.timer.finish_run()
+
+    assert status == Status.SUCCESS
+    assert len(summary["operations"]) == 1
+    op = summary["operations"][0]
+    assert op["label"] == "part_a_1"
+    assert op["status"] == "done"
+    # GoHomeForOp (0.25) + pre-grasp go_to (0.40) + approach go_linear (0.35) + LiftToHomeWithPart (0.20) + MoveToDropZone (0.20)
+    assert abs(op["plan_s"] - 1.40) < 1e-6
+    joined = "\n".join(logs)
+    assert "TIMING BREAKDOWN: part_a_1 (done)" in joined
+    assert "RUN TIMING SUMMARY: PickPlaceOrder" in joined
+    assert "planner.plan_pose" in joined
+    assert "planner.plan_cspace" in joined

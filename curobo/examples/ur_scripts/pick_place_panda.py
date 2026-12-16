@@ -54,6 +54,7 @@ import py_trees
 from wara_tables import Tables
 from Openplx_loader import parse_openplx_file, compose_pose_wxyz
 from vision_client import detect_bins, detect_latch_point, detect_grasp_and_cuboid, get_hose_cuboids
+from bt_common import OperationTimer
 from panda_bt_trees import (
     build_panda_pick_order_tree,
     build_panda_pull_bin_tree,
@@ -99,8 +100,8 @@ HOVER_DIR_WORLD = np.array([0.0, 0.0, 1.0])
 LATCH_ROLL_FIX = R.from_euler("z", 90, degrees=True)
 HOVER_APPROACH_DIST = 0.05
 UNHOOK_RETRACT_DIST = 0.20    # linear retract distance (m) along sweep_unit after unhooking
-BIN_PULL_IK_SEEDS = 8         # lighter IK seed count for bin-pulling motions (except final above-bin view)
-BIN_PULL_TRAJOPT_SEEDS = 2    # lighter trajopt seed count for bin-pulling motions (except final above-bin view)
+BIN_PULL_IK_SEEDS = 64        # IK seed count for bin-pulling motions (except final above-bin view)
+BIN_PULL_TRAJOPT_SEEDS = 1    # lighter trajopt seed count for bin-pulling motions (except final above-bin view)
 
 ROTATE_ANGLE_DEG = 0.5 # angle to rotate the box around the X axis (in degrees)
 
@@ -203,7 +204,7 @@ def interactive_motion_planning(robot_file="franka.yml", scene_file="collision_t
     sys.stdout = _GuiStream(gui_log, sys.__stdout__)
     sys.stderr = _GuiStream(gui_log, sys.__stderr__)
 
-    config = MotionPlannerCfg.create(robot=robot_file, scene_model=scene_file, collision_cache={"obb": 50, "mesh": 5}, num_ik_seeds=32, num_trajopt_seeds=6)
+    config = MotionPlannerCfg.create(robot=robot_file, scene_model=scene_file, collision_cache={"obb": 50, "mesh": 5}, num_ik_seeds=256, num_trajopt_seeds=1)
     planner = MotionPlanner(config)
 
     bin_pull_config = MotionPlannerCfg.create(
@@ -579,6 +580,7 @@ def interactive_motion_planning(robot_file="franka.yml", scene_file="collision_t
             self.DETECT_RETRIES = DETECT_RETRIES
             self.bb_namespace = f"panda_{id(self)}"
             self.active_tree = None
+            self.timer = op_timer
             self.bin_pull_planner = bin_pull_planner
             self.obstacle_frames = obstacle_frames
             self.pulled_boxes = pulled_boxes
@@ -738,6 +740,11 @@ def interactive_motion_planning(robot_file="franka.yml", scene_file="collision_t
         def order_mark_done(self, part_name):
             return order_mark_done(part_name)
 
+    op_timer = OperationTimer()
+
+    def _planner_tag(mp):
+        return "bin_pull_planner" if mp is bin_pull_planner else "planner"
+
     bt_ctx = _PandaBTContext()
 
     def pull_bin(box_name, pn):
@@ -758,9 +765,11 @@ def interactive_motion_planning(robot_file="franka.yml", scene_file="collision_t
             print("Robot is busy")
             return
         is_moving = True
+        op_timer.start_run("PullBinsOrder")
         try:
             run_panda_tree(bt_ctx, build_panda_pull_bins_tree(bt_ctx, part_names_needed))
         finally:
+            op_timer.finish_run()
             is_moving = False
 
     def on_edge_sweep(_):          # the "Pull Bin" button
@@ -798,9 +807,11 @@ def interactive_motion_planning(robot_file="franka.yml", scene_file="collision_t
                 print("No active order - place an order first")
                 return
             is_moving = True
+            op_timer.start_run("HosePickOrder" if hose else "PickPlaceOrder")
             try:
                 run_panda_tree(bt_ctx, build_panda_pick_order_tree(bt_ctx, hose=hose))
             finally:
+                op_timer.finish_run()
                 is_moving = False
 
         start_worker(plan_grasp_and_execute)
@@ -879,19 +890,25 @@ def interactive_motion_planning(robot_file="franka.yml", scene_file="collision_t
         if err < tol:
             return True
 
+        t_plan0 = time.perf_counter()
         result = planner.plan_cspace(
             planner.kinematics.get_active_js(target_js.clone()),
             planner.kinematics.get_active_js(current_state.clone()),
             max_attempts=10,
         )
+        plan_s = time.perf_counter() - t_plan0
         if result is None or result.success is None or not result.success.any():
+            op_timer.record("move_to_joints", "planner.plan_cspace", plan_s, 0.0, ok=False)
             _log_plan_failure("move_to_joints", result)
             return False
 
+        t_exec0 = time.perf_counter()
         if attach is None:
             execute_trajectory(result.interpolated_trajectory, result.interpolated_last_tstep)
         else:
             _execute_attached(result.interpolated_trajectory, result.interpolated_last_tstep, *attach)
+        exec_s = time.perf_counter() - t_exec0
+        op_timer.record("move_to_joints", "planner.plan_cspace", plan_s, exec_s, ok=is_moving)
         return is_moving
 
     def move_to_home_attached(name, attach):
@@ -928,9 +945,12 @@ def interactive_motion_planning(robot_file="franka.yml", scene_file="collision_t
         goal = Pose.from_numpy(np.array(pos, dtype=float), np.array(quat_wxyz))
         frame = mp.tool_frames[0]
 
+        seg_label = f"go_to(linear={linear_axis})" if linear_axis is not None else "go_to"
+        planner_label = f"{_planner_tag(mp)}.plan_pose"
         if linear_axis is not None:
             mp.update_tool_pose_criteria({frame: ToolPoseCriteria.linear_motion(
                 axis=linear_axis, non_terminal_scale=1.0, project_distance_to_goal=True)})
+        t_plan0 = time.perf_counter()
         try:
             res = mp.plan_pose(
                 GoalToolPose.from_poses({frame: goal}, num_goalset=1),
@@ -940,15 +960,20 @@ def interactive_motion_planning(robot_file="franka.yml", scene_file="collision_t
         finally:
             if linear_axis is not None:
                 mp.update_tool_pose_criteria({frame: ToolPoseCriteria()})   # back to the default
+        plan_s = time.perf_counter() - t_plan0
 
         if res is None or res.success is None or not res.success.any():
+            op_timer.record(seg_label, planner_label, plan_s, 0.0, ok=False)
             print(f"Planning failed for waypoint {np.round(pos, 3)}")
             return False
+        t_exec0 = time.perf_counter()
         if attach is None:
             execute_trajectory(res.interpolated_trajectory, res.interpolated_last_tstep,
                                force_guard=force_guard, speed_mps=speed_mps)
         else:
             _execute_attached(res.interpolated_trajectory, res.interpolated_last_tstep, *attach)
+        exec_s = time.perf_counter() - t_exec0
+        op_timer.record(seg_label, planner_label, plan_s, exec_s, ok=is_moving)
         return is_moving
 
     def go_linear(target, R_tool, tool_quat, attach=None, fallback_steps=3, force_guard=None, speed_mps=None, active_planner=None):
@@ -1012,10 +1037,13 @@ def interactive_motion_planning(robot_file="franka.yml", scene_file="collision_t
         idx_map = [planner.joint_names.index(j) for j in UR_JOINT_ORDER] if use_robot else None
 
         print(f"[unhook] rotating flange (wrist_3_joint) by {math.degrees(delta):.1f} deg to unhook")
+        t_exec0 = time.perf_counter()
         for i in range(1, n_steps + 1):
             if not is_moving or estop_event.is_set():
                 if use_robot:
                     rtde_state["control"].servoStop()
+                op_timer.record(f"rotate_flange_deg({angle_deg:.0f})", "direct_joint_interp",
+                                0.0, time.perf_counter() - t_exec0, ok=False)
                 return False
             qi = q0 + (i / n_steps) * (q1 - q0)
             wp = JointState.from_position(
@@ -1034,6 +1062,8 @@ def interactive_motion_planning(robot_file="franka.yml", scene_file="collision_t
 
         if use_robot:
             rtde_state["control"].servoStop()
+        op_timer.record(f"rotate_flange_deg({angle_deg:.0f})", "direct_joint_interp",
+                        0.0, time.perf_counter() - t_exec0, ok=True)
         return True
 
     def set_wrist3_deg(target_deg, attach=None, max_vel_rad_s=1.5):
@@ -1057,10 +1087,13 @@ def interactive_motion_planning(robot_file="franka.yml", scene_file="collision_t
         idx_map = [planner.joint_names.index(j) for j in UR_JOINT_ORDER] if use_robot else None
 
         print(f"[hose] turning wrist_3_joint from {math.degrees(q0[w3_idx]):.1f} deg to {target_deg:.1f} deg")
+        t_exec0 = time.perf_counter()
         for i in range(1, n_steps + 1):
             if not is_moving or estop_event.is_set():
                 if use_robot:
                     rtde_state["control"].servoStop()
+                op_timer.record(f"set_wrist3_deg({target_deg:.0f})", "direct_joint_interp",
+                                0.0, time.perf_counter() - t_exec0, ok=False)
                 return False
             qi = q0 + (i / n_steps) * (q1 - q0)
             wp = JointState.from_position(
@@ -1086,6 +1119,8 @@ def interactive_motion_planning(robot_file="franka.yml", scene_file="collision_t
 
         if use_robot:
             rtde_state["control"].servoStop()
+        op_timer.record(f"set_wrist3_deg({target_deg:.0f})", "direct_joint_interp",
+                        0.0, time.perf_counter() - t_exec0, ok=True)
         return True
 
     def move_to_home(name=None, active_planner=None):
@@ -1106,12 +1141,17 @@ def interactive_motion_planning(robot_file="franka.yml", scene_file="collision_t
             return True
 
         goal_js = mp.kinematics.get_active_js(home_js.clone())
+        planner_label = f"{_planner_tag(mp)}.plan_cspace"
+        seg_label = f"move_to_home({name or 'default'})"
+        t_plan0 = time.perf_counter()
         result = mp.plan_cspace(
             goal_js,
             mp.kinematics.get_active_js(current_state.clone()),
             max_attempts=10,
         )
+        plan_s = time.perf_counter() - t_plan0
         if result is None or result.success is None or not result.success.any():
+            op_timer.record(seg_label, planner_label, plan_s, 0.0, ok=False)
             _log_plan_failure(f"move_to_home({name})", result)
             # Fallback: lift straight up clear of the bin/rack and retry going home
             T_cur = _tool_T(current_state.squeeze(0))
@@ -1121,16 +1161,26 @@ def interactive_motion_planning(robot_file="franka.yml", scene_file="collision_t
             if go_to(retreat_pos, [qw, qx, qy, qz], active_planner=mp):
                 if rtde_state["connected"]:
                     current_state = get_robot_joint_state(mp)
+                t_plan0 = time.perf_counter()
                 result = mp.plan_cspace(
                     goal_js,
                     mp.kinematics.get_active_js(current_state.clone()),
                     max_attempts=10,
                 )
+                plan_s = time.perf_counter() - t_plan0
+            else:
+                plan_s = 0.0
             if result is None or result.success is None or not result.success.any():
+                if plan_s > 0.0:
+                    op_timer.record(f"{seg_label} [retry]", planner_label, plan_s, 0.0, ok=False)
                 _log_plan_failure(f"move_to_home({name}) after retreat", result)
                 return False
+            seg_label = f"{seg_label} [retry]"
 
+        t_exec0 = time.perf_counter()
         execute_trajectory(result.interpolated_trajectory, result.interpolated_last_tstep)
+        exec_s = time.perf_counter() - t_exec0
+        op_timer.record(seg_label, planner_label, plan_s, exec_s, ok=is_moving)
         time.sleep(VISION_SETTLE_S)
         return is_moving
 

@@ -77,6 +77,9 @@ class SelectNextBin(PandaBehaviour):
             self.bb.current_part = pn
             self.bb.current_box = box
             self.bb.latched = False
+            timer = getattr(self.ctx, "timer", None)
+            if timer is not None:
+                timer.start_operation(f"pull:{box}")
             print(f"=== Pulling {box} ===")
             self.feedback_message = box
             return Status.SUCCESS
@@ -322,6 +325,9 @@ class RecoverFromFailedBinPull(PandaBehaviour):
         if latched:
             self.ctx.set_part_collision_enabled(box_name, True)
             self.bb.latched = False
+        timer = getattr(self.ctx, "timer", None)
+        if timer is not None:
+            timer.finish_operation("failed")
         self.feedback_message = "recovered (latched)" if latched else "recovered"
         return Status.FAILURE
 
@@ -333,6 +339,9 @@ class MarkBinPulled(PandaBehaviour):
     def _execute(self):
         box = self.bb.current_box
         self.ctx.pulled_boxes.add(box)
+        timer = getattr(self.ctx, "timer", None)
+        if timer is not None:
+            timer.finish_operation("pulled")
         self.feedback_message = f"{box} pulled"
         return Status.SUCCESS
 
@@ -443,6 +452,9 @@ class SelectNextOperation(PandaBehaviour):
         self.bb.T_rel = None
         self.bb.pick_status = "pick_failed"
         self.bb.hose_cuboids = []
+        timer = getattr(self.ctx, "timer", None)
+        if timer is not None:
+            timer.start_operation(self.bb.part)
         self.feedback_message = self.bb.part
         return Status.SUCCESS
 
@@ -517,6 +529,9 @@ class MarkOperationSkipped(PandaBehaviour):
     def _execute(self):
         print(f"Skipping operation {self.bb.oid} ({self.bb.op['name']}): not detected")
         self.ctx.processed_ids.add(self.bb.oid)
+        timer = getattr(self.ctx, "timer", None)
+        if timer is not None:
+            timer.finish_operation("skipped")
         self.feedback_message = f"skipped {self.bb.oid}"
         return Status.SUCCESS
 
@@ -913,9 +928,12 @@ class HandlePickOutcome(PandaBehaviour):
         oid = self.bb.oid
         part = self.bb.part
         self.bb.last_pick_ok = status != "pick_failed"
+        timer = getattr(self.ctx, "timer", None)
 
         if status == "aborted":
             print("Stopped - leaving the pick and place loop")
+            if timer is not None:
+                timer.finish_operation("aborted")
             self.feedback_message = "aborted"
             return Status.FAILURE
 
@@ -928,11 +946,15 @@ class HandlePickOutcome(PandaBehaviour):
             print(f"Grasp failed for {part} (attempt {attempts[oid]}/{max_retries})")
             if not self.ctx.move_to_home(op["name"]):
                 print("Could not reach home - stopping")
+                if timer is not None:
+                    timer.finish_operation("grasp_failed/home_failed")
                 self.feedback_message = "home failed after grasp_failed"
                 return Status.FAILURE
             if attempts[oid] >= max_retries:
                 print(f"Giving up on operation {oid} ({op['name']}) after {max_retries} failed grasps")
                 self.ctx.processed_ids.add(oid)
+            if timer is not None:
+                timer.finish_operation(f"grasp_failed {attempts[oid]}/{max_retries}")
             self.feedback_message = f"grasp_failed ({attempts[oid]}/{max_retries})"
             return Status.SUCCESS
 
@@ -941,16 +963,22 @@ class HandlePickOutcome(PandaBehaviour):
         if status == "done":
             self.bb.n_placed = self.bb.n_placed + 1
             self.ctx.order_mark_done(op["name"])
+            if timer is not None:
+                timer.finish_operation("done")
             self.feedback_message = f"placed ({self.bb.n_placed})"
             return Status.SUCCESS
 
         if status == "place_failed":
             print(f"Stopping: the robot may still be holding {part}")
+            if timer is not None:
+                timer.finish_operation("place_failed")
             self.feedback_message = "place_failed"
             return Status.FAILURE
 
         print(f"Skipping {part}")
         self.ctx.vision_update(oid, {k: None for k in self.ctx.POSE_KEYS})
+        if timer is not None:
+            timer.finish_operation(status or "skipped")
         self.feedback_message = f"skipped ({status})"
         return Status.SUCCESS
 
